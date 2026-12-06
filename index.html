@@ -2,7 +2,15 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1a12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Transfer Savaşı">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="/icon.png">
+<link rel="manifest" href="/manifest.json">
 <title>Transfer Savaşı Online</title>
 <style>
 :root{--bg:#0b1a12;--bg2:#10261a;--card:#143222;--line:#24543a;--tx:#eaf6ee;--mut:#8fb7a0;--acc:#f5c542;--acc2:#2fd27a;--bad:#ff6b5b;--gk:#f5c542;--df:#4aa3ff;--md:#2fd27a;--fw:#ff6b5b}
@@ -11,7 +19,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:linear-gradient(180deg,var(--bg),var(--bg2));color:var(--tx);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
 button{font:inherit;color:inherit;cursor:pointer}
-.wrap{max-width:1080px;margin:0 auto;padding:14px}
+.wrap{max-width:1080px;margin:0 auto;padding:14px;padding-top:calc(14px + env(safe-area-inset-top));padding-bottom:calc(14px + env(safe-area-inset-bottom))}
 h1{margin:0;font-size:21px}
 .top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .pill{background:var(--card);border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:13px;color:var(--mut)}
