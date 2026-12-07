@@ -69,6 +69,22 @@ th:nth-child(2),td:nth-child(2){text-align:left}
 
 .conn{position:fixed;left:0;right:0;bottom:0;background:var(--bad);color:#fff;text-align:center;padding:6px;font-size:13px;z-index:9}
 .timer{font-weight:800;color:var(--acc)}
+.sold{text-align:center;padding:22px 14px;border-radius:20px;border:3px solid var(--acc);background:radial-gradient(circle at 50% 0,rgba(245,197,66,.35),transparent 65%),var(--card);box-shadow:0 0 0 4px rgba(245,197,66,.18),0 10px 40px rgba(0,0,0,.35);animation:soldin .55s cubic-bezier(.2,1.4,.4,1)}
+.sold.me{border-color:var(--acc2);background:radial-gradient(circle at 50% 0,rgba(47,210,122,.4),transparent 65%),var(--card);box-shadow:0 0 0 4px rgba(47,210,122,.25),0 10px 40px rgba(0,0,0,.35)}
+.stamp{display:inline-block;font-weight:900;letter-spacing:4px;font-size:15px;padding:4px 14px;border:3px solid var(--bad);color:var(--bad);border-radius:8px;transform:rotate(-6deg);margin-bottom:10px}
+.sold .avatar{margin:6px auto;width:96px;height:96px}
+.sold-name{font-size:26px;font-weight:900;margin:6px 0 2px}
+.sold-to{font-size:18px;color:var(--mut)}
+.sold-to b{color:var(--tx);font-size:24px}
+.sold-price{font-size:72px;font-weight:900;line-height:1;color:var(--acc);margin:10px 0 0;text-shadow:0 4px 18px rgba(245,197,66,.45)}
+.sold-sub{font-size:14px;color:var(--mut);margin-top:4px;font-weight:700;letter-spacing:1px;text-transform:uppercase}
+@keyframes soldin{0%{transform:scale(.6) rotate(-3deg);opacity:0}100%{transform:scale(1) rotate(0);opacity:1}}
+.pl.won{border-color:var(--acc);box-shadow:0 0 0 3px rgba(245,197,66,.5);animation:pulse 1s ease 2}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(245,197,66,.15)}}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mut);margin:2px 4px 2px 0}
+.tag.warn{border-color:var(--bad);color:var(--bad)}
+.king{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.king:last-child{border-bottom:0}
 </style>
 </head>
 <body>
@@ -184,12 +200,19 @@ function slotHtml(p){
 function viewAuction(){
   const a=G.auc,me=G.me;
   const side=G.players.map((p,i)=>{
-    const cls=['pl'];if(a&&!a.spin&&a.turn===i)cls.push('turn');if(a&&a.leader===i)cls.push('lead');if(a&&a.passed.includes(i))cls.push('out');if(i===me)cls.push('me');
+    const cls=['pl'];if(a&&!a.spin&&a.turn===i)cls.push('turn');if(a&&a.leader===i)cls.push('lead');if(!a&&G.last&&G.last.w===i)cls.push('won');if(a&&a.passed.includes(i))cls.push('out');if(i===me)cls.push('me');
     return `<div class="${cls.join(' ')}"><div class="row" style="justify-content:space-between"><b>${p.bot?'🤖':'🧑'} ${esc(p.name)}${i===me?' (sen)':''}</b><span style="color:var(--acc);font-weight:800">🪙 ${p.tokens}</span></div>${slotHtml(p)}</div>`}).join('');
   let main;
   if(!a){
     const l=G.last;
-    main=l?`<div class="card pop"><div class="note">Açık artırma sonuçlandı</div><h2 style="margin:6px 0">${esc(l.pl.name)} → ${esc(G.players[l.w].name)}</h2><div class="bignum">${l.bid} 🪙</div></div>`:`<div class="card">Hazırlanıyor…</div>`;
+    if(l){
+      const w=G.players[l.w],mine=l.w===me;
+      main=`<div class="sold ${mine?'me':''}"><div class="stamp">SATILDI!</div>
+        <div class="avatar" style="background:${COL[l.pl.pos]}">${esc(ini(l.pl.name))}</div>
+        <div class="sold-name">${esc(l.pl.name)}</div>
+        <div class="sold-to">${mine?'🎉 <b>Sen aldın!</b>':`Yeni takımı: <b>${esc(w.name)}</b>`}</div>
+        <div class="sold-price">${l.bid} 🪙</div><div class="sold-sub">jetona alındı${mine?'':' · '+esc(w.name)}</div></div>`;
+    }else main=`<div class="card">Hazırlanıyor…</div>`;
   }else if(a.spin){
     main=`<div class="card pop"><div class="note">Açılışı yapacak oyuncu</div><h2>🎲 ${esc(G.players[a.starter].name)}</h2><div class="avatar" style="background:${COL[a.pl.pos]};margin-top:8px">${esc(ini(a.pl.name))}</div><div style="margin-top:6px"><b>${esc(a.pl.name)}</b></div></div>`;
   }else{
@@ -218,24 +241,39 @@ function viewAuction(){
   <div class="layout"><div>${main}<div class="card" style="margin-top:14px"><b>Olay akışı</b><div class="log">${G.log.slice(0,25).map(l=>`<div>${esc(l)}</div>`).join('')}</div></div></div><div>${side}</div></div>`;
 }
 const sortedT=g=>[...g.table].sort((x,y)=>y.p-x.p||(y.gf-y.ga)-(x.gf-x.ga)||y.gf-x.gf);
+function profHtml(i){
+  const f=G.prof&&G.prof[i];if(!f)return '';
+  return `<div style="margin:4px 0 6px"><span class="tag">⚔️ Hücum ${f.a}</span><span class="tag">🛡️ Savunma ${f.d}</span><span class="tag">${esc(f.style)}</span>${f.note?`<span class="tag warn">⚠️ ${esc(f.note)}</span>`:''}</div>`;
+}
+function topScorerLine(){
+  const arr=Object.entries(G.goals||{}).map(([name,g])=>({name,n:g.n,t:g.t})).sort((x,y)=>y.n-x.n);
+  if(!arr.length)return '';
+  const top=arr.filter(x=>x.n===arr[0].n);
+  return `<div style="margin-top:8px">👑 Gol kralı: <b>${top.map(x=>esc(x.name)).join(', ')}</b> (${arr[0].n} gol)</div>`;
+}
+function kingHtml(){
+  const arr=Object.entries(G.goals||{}).map(([name,g])=>({name,n:g.n,t:g.t})).sort((x,y)=>y.n-x.n||x.name.localeCompare(y.name,'tr'));
+  if(!arr.length)return '';
+  return `<div class="card"><b>👑 Gol krallığı</b><div style="margin-top:6px">${arr.slice(0,8).map((x,k)=>`<div class="king"><span>${k+1}. ${esc(x.name)} <span class="note">· ${esc(G.players[x.t].name)}</span></span><b>${x.n} gol</b></div>`).join('')}</div></div>`;
+}
 function viewSim(){
   const ps=G.players;
-  const squads=ps.map((p,i)=>`<div class="card ${i===G.me?'pl me':''}"><b>${p.bot?'🤖':'🧑'} ${esc(p.name)}</b><div class="note">Kalan jeton: ${p.tokens}</div>${[...p.squad].sort((x,y)=>'GK DEF MID FWD'.indexOf(x.pos)-'GK DEF MID FWD'.indexOf(y.pos)).map(x=>`<div class="mini"><span><span class="pos ${x.pos}">${x.pos}</span> ${esc(x.name)}</span><b>${x.ovr}</b></div>`).join('')}</div>`).join('');
+  const squads=ps.map((p,i)=>`<div class="card ${i===G.me?'pl me':''}"><b>${p.bot?'🤖':'🧑'} ${esc(p.name)}</b><div class="note">Kalan jeton: ${p.tokens}</div>${profHtml(i)}${[...p.squad].sort((x,y)=>'GK DEF MID FWD'.indexOf(x.pos)-'GK DEF MID FWD'.indexOf(y.pos)).map(x=>`<div class="mini"><span><span class="pos ${x.pos}">${x.pos}</span> ${esc(x.name)}</span><b>${x.ovr}</b></div>`).join('')}</div>`).join('');
   const tbl=sortedT(G).map((r,k)=>`<tr><td>${k+1}</td><td>${esc(ps[r.i].name)}</td><td>${r.w+r.d+r.l}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf-r.ga>0?'+':''}${r.gf-r.ga}</td><td><b>${r.p}</b></td></tr>`).join('');
   let live='';
   if(G.live){const m=G.live,n=ticksFor(m);
     const shown=m.ev.filter(e=>e.t<=n);
     const ga=shown.filter(e=>e.g==='a').length,gb=shown.filter(e=>e.g==='b').length;
-    live=`<div class="card"><div class="note" style="text-align:center">${n>=30?'Maç bitti':`Dakika ${n*3}'`}</div>
+    live=`<div class="card"><div class="note" style="text-align:center">${G.legs&&G.fixtures.length>G.legs?(m.id>=G.legs?'Rövanş · ':'1. devre · '):''}${n>=30?'Maç bitti':`Dakika ${n*3}'`}</div>
     <div class="score"><small>${esc(ps[m.a].name)}</small><span>${ga} – ${gb}</span><small>${esc(ps[m.b].name)}</small></div>
     <div class="feed">${[...shown].reverse().map(e=>`<div>${esc(e.x)}</div>`).join('')||'<div class="note">Henüz pozisyon yok…</div>'}</div></div>`}
   const done=G.fi>=G.fixtures.length,busy=G.live&&!G.live.done;
   let action='';
-  if(!done&&!busy){const [a,b]=G.fixtures[G.fi];action=`<div class="card note">Sıradaki maç: ${esc(ps[a].name)} – ${esc(ps[b].name)} (${G.fi+1}/${G.fixtures.length}) birazdan başlıyor…</div>`}
+  if(!done&&!busy){const [a,b]=G.fixtures[G.fi];action=`<div class="card note">${G.legs&&G.fi>=G.legs&&G.fixtures.length>G.legs?'Rövanş':'Sıradaki maç'}: ${esc(ps[a].name)} – ${esc(ps[b].name)} (${G.fi+1}/${G.fixtures.length}) birazdan başlıyor…</div>`}
   let win='';
-  if(done&&G.champ!==null&&!busy)win=`<div class="card win pop"><div class="big">🏆</div><h2>${esc(ps[G.champ].name)} kazandı!</h2>${G.tiebreak?'<div class="note">Puan, averaj ve gol sayısı eşit olduğu için penaltılarla belirlendi.</div>':''}${G.isHost?`<button class="btn" style="margin-top:12px" onclick="sendAct({type:'newgame'})">Aynı odada yeni oyun</button>`:'<div class="note" style="margin-top:8px">Kurucu yeni oyun başlatabilir.</div>'}</div>`;
+  if(done&&G.champ!==null&&!busy)win=`<div class="card win pop"><div class="big">🏆</div><h2>${esc(ps[G.champ].name)} kazandı!</h2>${G.tiebreak?'<div class="note">Puan, averaj ve gol sayısı eşit olduğu için penaltılarla belirlendi.</div>':''}${topScorerLine()}${G.isHost?`<button class="btn" style="margin-top:12px" onclick="sendAct({type:'newgame'})">Aynı odada yeni oyun</button>`:'<div class="note" style="margin-top:8px">Kurucu yeni oyun başlatabilir.</div>'}</div>`;
   return `<div class="top"><h1>⚽ Transfer Savaşı</h1><span class="pill">Oda ${esc(G.code)} · Maç simülasyonu</span></div>
-  ${win}<div class="layout" style="margin-top:${win?14:0}px"><div style="display:grid;gap:14px">${action}${live}<div class="card"><b>Puan durumu</b><table><tr><th>#</th><th>Takım</th><th>O</th><th>G</th><th>B</th><th>M</th><th>Av</th><th>P</th></tr>${tbl}</table></div></div>
+  ${win}<div class="layout" style="margin-top:${win?14:0}px"><div style="display:grid;gap:14px">${action}${live}${kingHtml()}<div class="card"><b>Puan durumu</b><table><tr><th>#</th><th>Takım</th><th>O</th><th>G</th><th>B</th><th>M</th><th>Av</th><th>P</th></tr>${tbl}</table></div></div>
   <div style="display:grid;gap:10px">${squads}</div></div>`;
 }
 
