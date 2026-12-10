@@ -9,7 +9,7 @@ const POOL = require('./players.js');
 
 const PORT = process.env.PORT || 3000;
 const K = process.env.FAST ? 0.03 : 1;           // test için zamanları kısaltır
-const START_TOKENS = 25, SLOTS = 5, TURN_MS = 30000;
+const START_TOKENS = 20, SLOTS = 5, TURN_MS = 30000;
 const rooms = new Map();
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -67,10 +67,11 @@ function startGame(r) {
   while (S.players.length < S.n) { S.players.push(mkPlayer('bot' + k, 'Bot ' + k, true)); k++; }
   S.queue = [...POOL].sort(() => Math.random() - .5).slice(0, S.n * SLOTS);
   S.idx = 0; S.auc = null; S.last = null; S.phase = 'auction'; S.log = ['⚽ Oyun başladı!'];
+  S.starts = S.players.map(() => 0);
   nextAuction(r);
 }
 function botValue(r, i, pl) {
-  let v = Math.pow(Math.max(0, pl.ovr - 70) / 20, 2) * 10 * rnd(.75, 1.25);
+  let v = Math.pow(Math.max(0, pl.ovr - 70) / 20, 2) * 10 * (START_TOKENS / 25) * rnd(.75, 1.25);
   const sq = r.s.players[i].squad;
   if (pl.pos === 'GK') v *= sq.some(x => x.pos === 'GK') ? .3 : 1.15;
   else if (sq.filter(x => x.pos === pl.pos).length >= 2) v *= .7;
@@ -81,12 +82,18 @@ function nextAuction(r) {
   if (S.idx >= S.queue.length) return startSim(r);
   const pl = S.queue[S.idx];
   const elig = S.players.map((p, i) => i).filter(i => empty(r, i) > 0);
-  const starter = pick(elig);
+  // Açılışı başlatma sayısı eşit (ya da eşite en yakın) olsun: en az başlatmış oyunculardan rastgele biri çıkar.
+  // Kadrosu dolmuş oyuncu da açık artırmayı başlatabilir; ilk teklifi ondan sonraki uygun oyuncu yapar.
+  const least = Math.min(...S.players.map((p, i) => S.starts[i]));
+  const starter = pick(S.players.map((p, i) => i).filter(i => S.starts[i] === least));
+  S.starts[starter]++;
+  let opener = starter;
+  for (let k = 0; k < S.players.length && empty(r, opener) <= 0; k++) opener = (opener + 1) % S.players.length;
   const val = {};
   elig.forEach(i => val[i] = botValue(r, i, pl));
-  S.auc = { pl, starter, bid: 0, leader: null, passed: [], turn: starter, val, spin: true, deadline: null };
+  S.auc = { pl, starter, opener, bid: 0, leader: null, passed: [], turn: opener, val, spin: true, deadline: null };
   S.last = null;
-  S.log.unshift(`🎲 ${S.players[starter].name} açık artırmayı başlatıyor: ${pl.name}`);
+  S.log.unshift(`🎲 ${S.players[starter].name} açık artırmayı başlatıyor: ${pl.name}` + (opener !== starter ? ` (kadrosu dolu, ilk teklif ${S.players[opener].name}'de)` : ''));
   commit(r);
   const a = S.auc;
   later(r, 1600, () => { if (S.auc === a) { a.spin = false; armTurn(r); commit(r); } });
@@ -166,35 +173,42 @@ function endAuction(r) {
 /* ---------- Maç simülasyonu ---------- */
 // Kadro 5 kişi: 1 kaleci + 4 saha oyuncusu. En iyi kaleci kalede oynar.
 // Fazla kaleci sahada çok zayıf oynar, kaleci yoksa en iyi defans oyuncusu kaleye geçer ama zayıf kalır.
+const TICKS = 30, TICK_MS = 450, COUNTDOWN_MS = 3000, READY_MS = 90000, BOT_WAIT_MS = 12000;
+const YELLOW_P = 0.028, RED_P = 0.0018;     // her dakika-diliminde kart ihtimali (maç başı ~0,85 sarı, ~%9 maçta kırmızı)
+const RED_KEEP = 0.5;                       // kırmızı kartlı oyuncunun katkısından geriye kalan oran
 const attOf = x => x.pos === 'FWD' ? x.ovr - 1 : x.pos === 'MID' ? x.ovr - 14 : x.pos === 'DEF' ? x.ovr - 24 : x.ovr - 48;
 const defOf = x => x.pos === 'DEF' ? x.ovr : x.pos === 'MID' ? x.ovr - 14 : x.pos === 'FWD' ? x.ovr - 26 : x.ovr - 38;
-function teamStats(p) {
+const SHOT = 0.38, CONV = 0.32, BALANCE = 1.5;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function roster(p) {
   const sq = p.squad.slice();
   const gks = sq.filter(x => x.pos === 'GK').sort((a, b) => b.ovr - a.ovr);
   let keeper, keeperR, note = '';
-  if (gks.length) {
-    keeper = gks[0]; keeperR = keeper.ovr;
-    if (gks.length > 1) note = 'Fazla kaleci';
-  } else {
+  if (gks.length) { keeper = gks[0]; keeperR = keeper.ovr; if (gks.length > 1) note = 'Fazla kaleci'; }
+  else {
     keeper = [...sq].sort((a, b) => defOf(b) - defOf(a))[0];
     keeperR = Math.max(35, defOf(keeper) - 30);
     note = 'Kaleci yok';
   }
-  const rest = sq.filter(x => x !== keeper).map(x => ({ name: x.name, att: attOf(x), def: defOf(x), off: x.pos === 'GK' }));
-  const n = Math.max(1, rest.length);
-  // Denge bonusu: kaleci + defans + orta saha + forvet mevkilerinden kaçı kadroda varsa (kalecisiz takım kaleci sayılmaz)
+  const players = sq.map(x => ({ name: x.name, pos: x.pos, ovr: x.ovr, keeper: x === keeper, att: attOf(x), def: defOf(x), off: x.pos === 'GK' && x !== keeper }));
+  // Denge bonusu: kadroda kaçı farklı mevki varsa (kalecisiz takım kaleci sayılmaz)
   const roles = new Set(sq.filter(x => x !== keeper || x.pos === 'GK').map(x => x.pos));
-  const bonus = BALANCE * Math.max(0, roles.size - 2);
-  const A = rest.reduce((s, x) => s + x.att, 0) / n + bonus;
-  const D = rest.reduce((s, x) => s + x.def, 0) / n + 0.42 * (keeperR - 70) + bonus;   // saha savunması + kaleci katkısı
-  return { A, D, out: rest, note };
+  return { players, keeperR, note, bonus: BALANCE * Math.max(0, roles.size - 2) };
 }
-const SHOT = 0.38, CONV = 0.32, BALANCE = 1.5;
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function strength(R, reds) {
+  const out = R.players.filter(x => !x.keeper);
+  const n = Math.max(1, out.length);
+  const m = x => reds.has(x.name) ? RED_KEEP : 1;
+  const A = out.reduce((s, x) => s + x.att * m(x), 0) / n + R.bonus;
+  const kRed = R.players.some(x => x.keeper && reds.has(x.name));
+  const D = out.reduce((s, x) => s + x.def * m(x), 0) / n + 0.42 * ((kRed ? R.keeperR * 0.6 : R.keeperR) - 70) + R.bonus;
+  return { A, D };
+}
 function profile(p) {
-  const t = teamStats(p), diff = t.A - t.D;
+  const R = roster(p), t = strength(R, new Set()), diff = t.A - t.D;
   const style = diff > 8 ? 'Hücum ağırlıklı' : diff < -8 ? 'Savunma ağırlıklı' : 'Dengeli';
-  return { a: Math.round(t.A), d: Math.round(t.D), style, note: t.note };
+  return { a: Math.round(t.A), d: Math.round(t.D), style, note: R.note };
 }
 function startSim(r) {
   const S = r.s, ps = S.players, first = [];
@@ -203,51 +217,120 @@ function startSim(r) {
   S.fixtures = ps.length >= 3 ? first.concat(first.map(([a, b]) => [b, a])) : first;
   S.phase = 'sim'; S.auc = null; S.fi = 0;
   S.table = ps.map((p, i) => ({ i, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 }));
+  S.fp = ps.map(() => 0);                       // fair play puanı: sarı 1, kırmızı 3 (az olan iyi)
   S.prof = ps.map(profile);
   S.goals = {};
-  S.live = null; S.champ = null; S.tiebreak = false;
+  S.live = null; S.pending = null; S.champ = null; S.tiebreak = false;
   S.log.unshift('🏟️ Kadrolar tamam, maçlar başlıyor!');
   commit(r);
-  later(r, 4000, () => runMatch(r));
+  later(r, 3000, () => nextMatch(r));
 }
-function genMatch(r, a, b) {
-  const S = r.s, A = teamStats(S.players[a]), B = teamStats(S.players[b]);
-  const pw = t => Math.pow((t.A + t.D) / 2, 3);            // orta saha hakimiyeti: genel denge
-  const scorer = ts => {
-    const c = ts.out.filter(x => !x.off);
-    if (!c.length) return null;
-    const w = c.map(x => Math.pow(Math.max(1, x.att), 4));
+
+function genMatch(r, a, b, opt = {}) {
+  const S = r.s, Rs = [roster(S.players[a]), roster(S.players[b])], idx = [a, b];
+  const reds = [new Set(), new Set()];
+  const ps = Rs.map(R => Object.fromEntries(R.players.map(p => [p.name, { g: 0, sv: 0, yc: 0, rc: 0 }])));
+  const st = { poss: [0, 0], shots: [0, 0], sot: [0, 0], saves: [0, 0], yc: [0, 0], rc: [0, 0] };
+  const g = [0, 0], ev = [];
+  const weighted = (list, wf) => {
+    if (!list.length) return null;
+    const w = list.map(wf);
     let x = Math.random() * w.reduce((s, y) => s + y, 0);
-    for (let k = 0; k < w.length; k++) { x -= w[k]; if (x <= 0) return c[k].name; }
-    return c[0].name;
+    for (let k = 0; k < list.length; k++) { x -= w[k]; if (x <= 0) return list[k]; }
+    return list[0];
   };
-  let ga = 0, gb = 0;
-  const ev = [];
-  for (let t = 1; t <= 30; t++) {
-    const atkA = Math.random() < pw(A) / (pw(A) + pw(B));
-    const att = atkA ? A : B, def = atkA ? B : A;
-    const diff = att.A - def.D;                         // hücum - rakip savunma (puan farkı)
+  const giveRed = (t, tm, p, why) => {
+    ps[tm][p.name].rc++; st.rc[tm]++; reds[tm].add(p.name);
+    ev.push({ t, c: 'r', tm: idx[tm], p: p.name, x: `${t * 3}' 🟥 ${why}: ${p.name} (${S.players[idx[tm]].name})` });
+  };
+  for (let t = 1; t <= TICKS; t++) {
+    // kartlar
+    const u = Math.random();
+    const forced = opt.redAt && opt.redAt.tick === t;
+    if (forced || u < RED_P + YELLOW_P) {
+      const tm = forced ? opt.redAt.team : (Math.random() < .5 ? 0 : 1);
+      const p = weighted(Rs[tm].players.filter(x => !reds[tm].has(x.name)), x => x.keeper ? .3 : x.pos === 'DEF' ? 1.3 : x.pos === 'MID' ? 1 : .8);
+      if (p) {
+        if (forced || u < RED_P) giveRed(t, tm, p, 'KIRMIZI KART');
+        else {
+          const q = ps[tm][p.name];
+          q.yc++; st.yc[tm]++;
+          if (q.yc >= 2) giveRed(t, tm, p, 'İkinci sarıdan kırmızı');
+          else ev.push({ t, c: 'y', tm: idx[tm], p: p.name, x: `${t * 3}' 🟨 Sarı kart: ${p.name} (${S.players[idx[tm]].name})` });
+        }
+      }
+    }
+    // hücum
+    const sa = strength(Rs[0], reds[0]), sb = strength(Rs[1], reds[1]);
+    const pw = x => Math.pow((x.A + x.D) / 2, 3);          // orta saha hakimiyeti: genel denge
+    const at = Math.random() < pw(sa) / (pw(sa) + pw(sb)) ? 0 : 1, df = 1 - at;
+    st.poss[at]++;
+    const AT = at === 0 ? sa : sb, DF = at === 0 ? sb : sa;
+    const diff = AT.A - DF.D;
     if (Math.random() < clamp(SHOT * Math.exp(.016 * diff), .08, .6)) {
+      const who = weighted(Rs[at].players.filter(x => !x.keeper && !x.off && !reds[at].has(x.name)), x => Math.pow(Math.max(1, x.att), 4));
+      if (!who) continue;
+      st.shots[at]++;
       const pg = clamp(CONV * Math.exp(.025 * diff), .04, .7);
-      const tm = atkA ? a : b;
-      const who = scorer(att);
-      if (who && Math.random() < pg) {
-        if (atkA) ga++; else gb++;
-        ev.push({ t, g: atkA ? 'a' : 'b', p: who, tm, x: `${t * 3}' ⚽ GOL! ${who} (${S.players[tm].name})` });
-      } else if (Math.random() < .35) ev.push({ t, g: null, x: `${t * 3}' 🧤 ${S.players[atkA ? b : a].name} kalecisi kurtardı` });
+      const tmName = S.players[idx[at]].name;
+      if (Math.random() < pg) {
+        g[at]++; ps[at][who.name].g++; st.sot[at]++;
+        ev.push({ t, g: at === 0 ? 'a' : 'b', p: who.name, tm: idx[at], x: `${t * 3}' ⚽ GOL! ${who.name} (${tmName})` });
+      } else if (Math.random() < .45) {
+        st.sot[at]++; st.saves[df]++;
+        const kp = Rs[df].players.find(x => x.keeper);
+        ps[df][kp.name].sv++;
+        ev.push({ t, g: null, x: `${t * 3}' 🧤 ${S.players[idx[df]].name} kalecisi ${who.name}'in şutunu kurtardı` });
+      } else if (Math.random() < .3) ev.push({ t, g: null, x: `${t * 3}' 🎯 ${who.name}'in şutu auta gitti` });
     }
   }
-  return { id: S.fi, a, b, ga, gb, ev, done: false };
+  // oyuncu reytingleri (10 üzerinden)
+  const ratings = [0, 1].map(tm => {
+    const my = g[tm], opp = g[1 - tm];
+    return Rs[tm].players.map(p => {
+      const q = ps[tm][p.name];
+      let x = 6.0 + (my > opp ? .6 : my < opp ? -.4 : .1);
+      x += Math.min(q.g, 3) * 1.0;
+      if (p.keeper) { x += q.sv * .35 + (opp === 0 ? .8 : 0) - .3 * opp; }
+      else if (p.pos === 'DEF') { x += (opp === 0 ? .6 : 0) - .2 * opp; }
+      else if (p.pos === 'MID') { x += (my - opp) * .1; }
+      x += (p.ovr - 82) / 30 - q.yc * .3 - q.rc * 1.6 + (Math.random() - .5) * .8;
+      return { name: p.name, pos: p.pos, r: Math.round(clamp(x, 3, 10) * 10) / 10, g: q.g, sv: q.sv, yc: q.yc, rc: q.rc };
+    });
+  });
+  let motm = null;
+  ratings.forEach((list, tm) => list.forEach(p => { if (!motm || p.r > motm.r || (p.r === motm.r && p.g > motm.g)) motm = { ...p, tm: idx[tm] }; }));
+  const pc = Math.round(100 * st.poss[0] / TICKS);
+  return { id: S.fi, a, b, ga: g[0], gb: g[1], ev, done: false, tickMs: TICK_MS * K, startAt: 0,
+    stats: { poss: [pc, 100 - pc], shots: st.shots, sot: st.sot, saves: st.saves, yc: st.yc, rc: st.rc }, ratings, motm };
 }
-function runMatch(r) {
+
+/* sıradaki maç: iki oyuncu da onay verince başlar (botlar otomatik onaylı) */
+function nextMatch(r) {
   const S = r.s;
-  if (S.phase !== 'sim' || S.fi >= S.fixtures.length || (S.live && !S.live.done)) return;
+  if (S.phase !== 'sim' || S.fi >= S.fixtures.length) return;
   const [a, b] = S.fixtures[S.fi];
-  S.live = genMatch(r, a, b);
+  const ready = [S.players[a].bot, S.players[b].bot];
+  const botsOnly = ready[0] && ready[1];
+  S.pending = { a, b, ready, botsOnly, deadline: Date.now() + (botsOnly ? BOT_WAIT_MS : READY_MS) * K };
   commit(r);
-  later(r, 30 * 110 + 1500, () => finishMatch(r));
+  clearTimeout(r.pt);
+  const fi = S.fi;
+  r.pt = later(r, botsOnly ? BOT_WAIT_MS : READY_MS, () => { if (r.s === S && S.pending && S.fi === fi) startMatch(r); });
 }
-function sortedT(S) { return [...S.table].sort((x, y) => y.p - x.p || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf); }
+function startMatch(r) {
+  const S = r.s, p = S.pending;
+  if (!p || S.phase !== 'sim') return;
+  clearTimeout(r.pt);
+  S.pending = null;
+  const m = genMatch(r, p.a, p.b);
+  m.startAt = Date.now() + COUNTDOWN_MS * K;
+  S.live = m;
+  S.log.unshift(`▶ ${S.players[p.a].name} – ${S.players[p.b].name} maçı başladı`);
+  commit(r);
+  later(r, COUNTDOWN_MS + TICKS * TICK_MS + 1500, () => finishMatch(r));
+}
+function sortedT(S) { return [...S.table].sort((x, y) => y.p - x.p || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf || S.fp[x.i] - S.fp[y.i]); }
 function finishMatch(r) {
   const S = r.s, m = S.live;
   if (!m || m.done) return;
@@ -256,19 +339,24 @@ function finishMatch(r) {
   if (m.ga > m.gb) { ta.w++; ta.p += 3; tb.l++; }
   else if (m.ga < m.gb) { tb.w++; tb.p += 3; ta.l++; }
   else { ta.d++; tb.d++; ta.p++; tb.p++; }
+  S.fp[m.a] += m.stats.yc[0] + 3 * m.stats.rc[0];
+  S.fp[m.b] += m.stats.yc[1] + 3 * m.stats.rc[1];
   m.ev.forEach(e => { if (e.g) { const g = S.goals[e.p] || (S.goals[e.p] = { n: 0, t: e.tm }); g.n++; } });
   m.done = true; S.fi++;
   S.log.unshift(`🏁 ${S.players[m.a].name} ${m.ga}–${m.gb} ${S.players[m.b].name}`);
   if (S.fi >= S.fixtures.length) {
-    const s = sortedT(S);
-    const top = s.filter(x => x.p === s[0].p && x.gf - x.ga === s[0].gf - s[0].ga && x.gf === s[0].gf);
+    const s = sortedT(S), k = x => [x.p, x.gf - x.ga, x.gf, -S.fp[x.i]].join();
+    const top = s.filter(x => k(x) === k(s[0]));
     if (top.length > 1) { S.champ = pick(top).i; S.tiebreak = true; } else S.champ = s[0].i;
-  } else later(r, 3500, () => runMatch(r));
-  commit(r);
+    S.pending = null;
+    commit(r);
+  } else {
+    nextMatch(r);                                // commit içeride
+  }
 }
 function newGame(r) {
   const S = r.s;
-  clearTimeout(r.tt);
+  clearTimeout(r.tt); clearTimeout(r.pt);
   const humans = S.players.filter(p => !p.bot).map(p => mkPlayer(p.pid, p.name, false));
   r.s = { phase: 'lobby', n: Math.max(S.n, humans.length), players: humans, log: [], rev: S.rev };
   commit(r);
@@ -286,6 +374,19 @@ function act(r, pid, b) {
     case 'newgame':
       if (pid !== r.hostPid || S.phase !== 'sim' || S.champ === null) return 'Şimdi olmaz.';
       newGame(r); return null;
+    case 'ready': {
+      const p = S.pending;
+      if (S.phase !== 'sim' || !p || (seat !== p.a && seat !== p.b)) return 'Şimdi olmaz.';
+      p.ready[seat === p.a ? 0 : 1] = true;
+      S.log.unshift(`✅ ${S.players[seat].name} hazır`);
+      if (p.ready[0] && p.ready[1]) startMatch(r); else commit(r);
+      return null;
+    }
+    case 'startnow': {
+      const p = S.pending;
+      if (S.phase !== 'sim' || !p || !p.botsOnly) return 'Şimdi olmaz.';
+      startMatch(r); return null;
+    }
     case 'bid': case 'pass': {
       const a = S.auc;
       if (S.phase !== 'auction' || !a || a.spin || a.turn !== seat) return 'Sıra sende değil.';

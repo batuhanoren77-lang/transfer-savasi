@@ -85,6 +85,20 @@ th:nth-child(2),td:nth-child(2){text-align:left}
 .tag.warn{border-color:var(--bad);color:var(--bad)}
 .king{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 .king:last-child{border-bottom:0}
+.chips.big .chip{font-size:20px;padding:12px 18px;min-width:76px}
+.statrow{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;text-align:center}
+.statrow b{font-size:17px}.statrow .l{text-align:left}.statrow .rr{text-align:right}
+.bar{height:6px;border-radius:4px;background:var(--bg);display:flex;overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%}
+.rt{display:inline-block;min-width:38px;text-align:center;font-weight:800;border-radius:8px;padding:2px 6px;background:var(--bg);border:1px solid var(--line)}
+.rt.hi{background:var(--acc2);color:#04200f;border-color:var(--acc2)}.rt.lo{background:var(--bad);color:#fff;border-color:var(--bad)}.rt.top{background:var(--acc);color:#1a1400;border-color:var(--acc)}
+.prow{display:grid;grid-template-columns:1fr auto auto;gap:6px;align-items:center;padding:4px 0;font-size:13px}
+.cd{font-size:64px;font-weight:900;color:var(--acc);text-align:center;line-height:1}
+.tbl{font-size:12.5px}.tbl th,.tbl td{padding:6px 3px}
+.mvp{background:linear-gradient(90deg,rgba(245,197,66,.25),transparent);border:1px solid var(--acc);border-radius:12px;padding:8px 12px;margin:10px 0;text-align:center}
+.rdy{display:flex;justify-content:space-between;gap:10px;margin:8px 0}
+.rdy div{flex:1;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+.rdy .ok{border-color:var(--acc2);background:rgba(47,210,122,.14)}
 </style>
 </head>
 <body>
@@ -142,20 +156,22 @@ function leave(){
   render();
 }
 
-let anim={id:null,n:0,timer:null};
-function ticksFor(live){
-  if(!live)return 0;
-  if(live.done){if(anim.timer){clearInterval(anim.timer);anim.timer=null}return 30}
-  if(anim.id!==live.id){
-    anim.id=live.id;anim.n=0;if(anim.timer)clearInterval(anim.timer);
-    anim.timer=setInterval(()=>{anim.n++;if(anim.n>=30){clearInterval(anim.timer);anim.timer=null}render()},110);
-  }
-  return anim.n;
+const TICKS=30;
+let seenStats=null,lastKey2='';
+// Maç herkeste aynı anda akar: sunucunun verdiği başlangıç saatine göre ilerler
+function curTick(m){
+  if(m.done)return TICKS;
+  return Math.max(-1,Math.min(TICKS,Math.floor((Date.now()+skew-m.startAt)/m.tickMs)));
 }
 setInterval(()=>{
-  const el=$('#tm');if(!el||!G||!G.auc||!G.auc.deadline)return;
-  el.textContent=Math.max(0,Math.ceil((G.auc.deadline-(Date.now()+skew))/1000))+' sn';
-},500);
+  if(!G)return;
+  const e1=$('#tm');if(e1&&G.auc&&G.auc.deadline)e1.textContent=Math.max(0,Math.ceil((G.auc.deadline-(Date.now()+skew))/1000))+' sn';
+  const e2=$('#pt');if(e2&&G.pending)e2.textContent=Math.max(0,Math.ceil((G.pending.deadline-(Date.now()+skew))/1000))+' sn';
+  if(G.live&&!G.live.done){
+    const t=curTick(G.live),key=t<0?'c'+Math.ceil((G.live.startAt-(Date.now()+skew))/1000):'t'+t;
+    if(key!==lastKey2){lastKey2=key;render()}
+  }
+},100);
 
 function render(){
   const el=$('#app'),err=errMsg?`<div class="err">${esc(errMsg)}</div>`:'';
@@ -177,7 +193,7 @@ function viewHome(){
    <h3>Odaya katıl</h3>
    <div class="row"><input type="text" id="jc" maxlength="4" placeholder="ABCD" value="${/^[A-Z]{4}$/.test(h)?h:''}" style="width:120px;text-transform:uppercase;letter-spacing:4px;font-weight:800">
    <button class="btn ghost" onclick="joinGame($('#jc').value)">Katıl</button></div>
-   <p class="note">Hesap gerekmez. Her oyuncunun 25 jetonu ve 5 futbolcu slotu var. Futbolcular rastgele açık artırmaya çıkar, en yüksek teklif alır. Reyting ve değerler yaklaşıktır.</p>
+   <p class="note">Hesap gerekmez. Her oyuncunun 20 jetonu ve 5 futbolcu slotu var. Futbolcular rastgele açık artırmaya çıkar, en yüksek teklif alır. Reyting ve değerler yaklaşıktır.</p>
   </div>`;
 }
 function viewLobby(){
@@ -214,18 +230,18 @@ function viewAuction(){
         <div class="sold-price">${l.bid} 🪙</div><div class="sold-sub">jetona alındı${mine?'':' · '+esc(w.name)}</div></div>`;
     }else main=`<div class="card">Hazırlanıyor…</div>`;
   }else if(a.spin){
-    main=`<div class="card pop"><div class="note">Açılışı yapacak oyuncu</div><h2>🎲 ${esc(G.players[a.starter].name)}</h2><div class="avatar" style="background:${COL[a.pl.pos]};margin-top:8px">${esc(ini(a.pl.name))}</div><div style="margin-top:6px"><b>${esc(a.pl.name)}</b></div></div>`;
+    main=`<div class="card pop"><div class="note">Açık artırmayı başlatan</div><h2>🎲 ${esc(G.players[a.starter].name)}</h2>${a.opener!==a.starter?`<div class="note">Kadrosu dolu · ilk teklifi <b>${esc(G.players[a.opener].name)}</b> yapacak</div>`:''}<div class="avatar" style="background:${COL[a.pl.pos]};margin-top:8px">${esc(ini(a.pl.name))}</div><div style="margin-top:6px"><b>${esc(a.pl.name)}</b></div></div>`;
   }else{
     const pl=a.pl,cur=G.players[a.turn],mine=a.turn===me;
     let ctrl;
     if(mine){
       const mb=cur.tokens-(SLOTS-cur.squad.length-1),min=a.bid+1,key=G.idx+':'+a.bid;
       if(key!==lastKey){lastKey=key;myAmt=min}
-      myAmt=Math.min(Math.max(myAmt,min),mb);
+      const opts=[];for(let v=min;v<=Math.min(mb,min+2);v++)opts.push(v);if(mb>min+2)opts.push(mb);
+      if(!opts.includes(myAmt))myAmt=min;
       ctrl=`<div class="note" style="margin-bottom:6px"><b>Sıra sende!</b> <span class="timer" id="tm"></span> · En fazla ${mb} jeton verebilirsin (kalan her slot için 1 jeton ayrılır). Süre dolarsa otomatik ${a.leader===null?'1 jeton açılış':'pas'}.</div>
-      <div class="row">${[1,2,3,5].map(d=>`<button class="chip" ${a.bid+d>mb?'disabled':''} onclick="myAmt=${a.bid+d};render()">+${d}</button>`).join('')}<button class="chip" onclick="myAmt=${mb};render()">Maks</button></div>
-      <div class="row" style="margin-top:8px"><input type="number" id="amt" min="${min}" max="${mb}" value="${myAmt}" style="width:90px" onchange="myAmt=+this.value">
-      <button class="btn" onclick="myAmt=+$('#amt').value;sendAct({type:'bid',amount:myAmt})">${a.leader===null?'Açılış teklifi ver':'Teklif ver'}</button>
+      <div class="chips big">${opts.map(v=>`<button class="chip ${myAmt===v?'on':''}" onclick="myAmt=${v};render()">${v} 🪙${v===mb&&mb>min+2?' · Maks':''}</button>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="btn" style="flex:1;font-size:17px" onclick="sendAct({type:'bid',amount:${myAmt}})">${myAmt} jetonla ${a.leader===null?'aç':'teklif ver'}</button>
       ${a.leader===null?'':`<button class="btn ghost" onclick="sendAct({type:'pass'})">Pas</button>`}</div>`;
     }else ctrl=`<div class="note">${cur.bot?'🤖':'⏳'} ${esc(cur.name)} ${cur.bot?'düşünüyor…':'karar veriyor…'} ${a.deadline?'<span class="timer" id="tm"></span>':''}</div>`;
     main=`<div class="card pop"><div class="pc">
@@ -240,7 +256,7 @@ function viewAuction(){
   return `<div class="top"><h1>⚽ Transfer Savaşı</h1><span class="pill">Oda ${esc(G.code)} · Açık artırma ${Math.min(G.idx+1,G.qlen)} / ${G.qlen}</span></div>
   <div class="layout"><div>${main}<div class="card" style="margin-top:14px"><b>Olay akışı</b><div class="log">${G.log.slice(0,25).map(l=>`<div>${esc(l)}</div>`).join('')}</div></div></div><div>${side}</div></div>`;
 }
-const sortedT=g=>[...g.table].sort((x,y)=>y.p-x.p||(y.gf-y.ga)-(x.gf-x.ga)||y.gf-x.gf);
+const sortedT=g=>[...g.table].sort((x,y)=>y.p-x.p||(y.gf-y.ga)-(x.gf-x.ga)||y.gf-x.gf||((g.fp||[])[x.i]||0)-((g.fp||[])[y.i]||0));
 function profHtml(i){
   const f=G.prof&&G.prof[i];if(!f)return '';
   return `<div style="margin:4px 0 6px"><span class="tag">⚔️ Hücum ${f.a}</span><span class="tag">🛡️ Savunma ${f.d}</span><span class="tag">${esc(f.style)}</span>${f.note?`<span class="tag warn">⚠️ ${esc(f.note)}</span>`:''}</div>`;
@@ -256,24 +272,67 @@ function kingHtml(){
   if(!arr.length)return '';
   return `<div class="card"><b>👑 Gol krallığı</b><div style="margin-top:6px">${arr.slice(0,8).map((x,k)=>`<div class="king"><span>${k+1}. ${esc(x.name)} <span class="note">· ${esc(G.players[x.t].name)}</span></span><b>${x.n} gol</b></div>`).join('')}</div></div>`;
 }
+function legLabel(i){return G.legs&&G.fixtures.length>G.legs?(i>=G.legs?'Rövanş':'1. devre'):'Maç'}
+function statRow(label,x,y,bar){
+  const tot=(x+y)||1;
+  return `<div class="statrow"><b class="l">${x}${bar?'%':''}</b><span class="note">${label}</span><b class="rr">${y}${bar?'%':''}</b></div>${bar?`<div class="bar"><i style="width:${100*x/tot}%;background:var(--acc2)"></i><i style="width:${100*y/tot}%;background:var(--df)"></i></div>`:''}`;
+}
+function ratingCls(r,top){return top?'top':r>=7.5?'hi':r<5.5?'lo':''}
+function viewStats(){
+  const m=G.live,ps=G.players,s=m.stats,final=G.fi>=G.fixtures.length;
+  const teamBox=(k)=>{
+    const list=[...m.ratings[k]].sort((x,y)=>y.r-x.r);
+    return `<div class="card" style="padding:12px"><b>${esc(ps[k?m.b:m.a].name)}</b>${list.map(p=>`<div class="prow"><span><span class="pos ${p.pos}">${p.pos}</span> ${esc(p.name)} ${p.g?`<span class="note">⚽${p.g}</span>`:''}${p.sv?`<span class="note"> 🧤${p.sv}</span>`:''}${p.yc?' 🟨':''}${p.rc?' 🟥':''}</span><span></span><span class="rt ${ratingCls(p.r,m.motm&&m.motm.name===p.name)}">${p.r.toFixed(1)}</span></div>`).join('')}</div>`;
+  };
+  const key=m.ev.filter(e=>e.g||e.c);
+  return `<div class="top"><h1>📊 Maç sonu</h1><span class="pill">${legLabel(m.id)} · ${m.id+1}/${G.fixtures.length}</span></div>
+  <div class="card pop"><div class="score"><small>${esc(ps[m.a].name)}</small><span>${m.ga} – ${m.gb}</span><small>${esc(ps[m.b].name)}</small></div>
+   ${m.motm?`<div class="mvp">⭐ Maçın oyuncusu: <b>${esc(m.motm.name)}</b> (${esc(ps[m.motm.tm].name)}) · <b>${m.motm.r.toFixed(1)}</b>/10</div>`:''}
+   ${statRow('Topla oynama',s.poss[0],s.poss[1],true)}${statRow('Şut',s.shots[0],s.shots[1])}${statRow('İsabetli şut',s.sot[0],s.sot[1])}${statRow('Kurtarış',s.saves[0],s.saves[1])}${statRow('Sarı kart',s.yc[0],s.yc[1])}${statRow('Kırmızı kart',s.rc[0],s.rc[1])}
+   ${key.length?`<div class="feed" style="margin-top:10px">${key.map(e=>`<div>${esc(e.x)}</div>`).join('')}</div>`:''}
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:12px"><div>${teamBox(0)}</div><div>${teamBox(1)}</div></div>
+  <div class="note" style="text-align:center;margin-top:8px">Reytingler 10 üzerinden: gol, kurtarış, takım sonucu, oyuncu kalitesi ve kartlar etkiler.</div>
+  <button class="btn" style="width:100%;margin-top:12px;font-size:17px" onclick="seenStats=${m.id};render()">${final?'Şampiyonu gör ▶':'Geç ▶'}</button>`;
+}
+function pendingCard(){
+  const p=G.pending,ps=G.players,me=G.me,iAm=me===p.a||me===p.b,my=me===p.a?0:1;
+  const box=(k,i)=>`<div class="${p.ready[k]?'ok':''}"><b>${esc(ps[i].name)}</b><div class="note">${ps[i].bot?'🤖 Bot':'🧑 Oyuncu'}</div><div style="margin-top:4px">${p.ready[k]?'✅ Hazır':'⏳ Bekleniyor'}</div></div>`;
+  let act='';
+  if(p.botsOnly)act=`<div class="note" style="text-align:center">Bot maçı <span class="timer" id="pt"></span> sonra otomatik başlar</div><button class="btn ghost" style="width:100%;margin-top:8px" onclick="sendAct({type:'startnow'})">▶ Şimdi başlat</button>`;
+  else if(iAm&&!p.ready[my])act=`<button class="btn" style="width:100%;font-size:18px;margin-top:6px" onclick="sendAct({type:'ready'})">✅ Hazırım</button><div class="note" style="text-align:center;margin-top:6px">İki oyuncu da onaylayınca maç herkesin ekranında aynı anda başlar · <span class="timer" id="pt"></span></div>`;
+  else act=`<div class="note" style="text-align:center;margin-top:6px">${iAm?'Rakibinin onayı bekleniyor…':'Maçtaki oyuncuların onayı bekleniyor…'} <span class="timer" id="pt"></span></div>`;
+  return `<div class="card pop"><div class="note" style="text-align:center">${legLabel(G.fi)} · ${G.fi+1}/${G.fixtures.length}</div><h2 style="text-align:center;margin:6px 0">${esc(ps[p.a].name)} ⚔️ ${esc(ps[p.b].name)}</h2><div class="rdy">${box(0,p.a)}${box(1,p.b)}</div>${act}</div>`;
+}
 function viewSim(){
-  const ps=G.players;
+  const ps=G.players,TICKSN=TICKS;
+  if(G.live&&G.live.done&&seenStats!==G.live.id)return viewStats();
   const squads=ps.map((p,i)=>`<div class="card ${i===G.me?'pl me':''}"><b>${p.bot?'🤖':'🧑'} ${esc(p.name)}</b><div class="note">Kalan jeton: ${p.tokens}</div>${profHtml(i)}${[...p.squad].sort((x,y)=>'GK DEF MID FWD'.indexOf(x.pos)-'GK DEF MID FWD'.indexOf(y.pos)).map(x=>`<div class="mini"><span><span class="pos ${x.pos}">${x.pos}</span> ${esc(x.name)}</span><b>${x.ovr}</b></div>`).join('')}</div>`).join('');
-  const tbl=sortedT(G).map((r,k)=>`<tr><td>${k+1}</td><td>${esc(ps[r.i].name)}</td><td>${r.w+r.d+r.l}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf-r.ga>0?'+':''}${r.gf-r.ga}</td><td><b>${r.p}</b></td></tr>`).join('');
+  const tbl=sortedT(G).map((r,k)=>`<tr><td>${k+1}</td><td>${esc(ps[r.i].name)}${G.fp&&G.fp[r.i]?` <span class="note">FP${G.fp[r.i]}</span>`:''}</td><td>${r.w+r.d+r.l}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.gf}</td><td>${r.ga}</td><td>${r.gf-r.ga>0?'+':''}${r.gf-r.ga}</td><td><b>${r.p}</b></td></tr>`).join('');
   let live='';
-  if(G.live){const m=G.live,n=ticksFor(m);
-    const shown=m.ev.filter(e=>e.t<=n);
-    const ga=shown.filter(e=>e.g==='a').length,gb=shown.filter(e=>e.g==='b').length;
-    live=`<div class="card"><div class="note" style="text-align:center">${G.legs&&G.fixtures.length>G.legs?(m.id>=G.legs?'Rövanş · ':'1. devre · '):''}${n>=30?'Maç bitti':`Dakika ${n*3}'`}</div>
-    <div class="score"><small>${esc(ps[m.a].name)}</small><span>${ga} – ${gb}</span><small>${esc(ps[m.b].name)}</small></div>
-    <div class="feed">${[...shown].reverse().map(e=>`<div>${esc(e.x)}</div>`).join('')||'<div class="note">Henüz pozisyon yok…</div>'}</div></div>`}
-  const done=G.fi>=G.fixtures.length,busy=G.live&&!G.live.done;
+  const running=G.live&&!G.live.done;
+  if(running){
+    const m=G.live,t=curTick(m);
+    if(t<0){
+      const sec=Math.max(1,Math.ceil((m.startAt-(Date.now()+skew))/1000));
+      live=`<div class="card pop"><div class="note" style="text-align:center">${legLabel(m.id)} · ${esc(ps[m.a].name)} – ${esc(ps[m.b].name)}</div><div class="cd">${sec}</div><div class="note" style="text-align:center">Maç başlıyor…</div></div>`;
+    }else{
+      const shown=m.ev.filter(e=>e.t<=t);
+      const ga=shown.filter(e=>e.g==='a').length,gb=shown.filter(e=>e.g==='b').length;
+      const cards=tm=>{const y=shown.filter(e=>e.c==='y'&&e.tm===tm).length,r=shown.filter(e=>e.c==='r'&&e.tm===tm).length;return (y?` 🟨${y}`:'')+(r?` 🟥${r}`:'')};
+      live=`<div class="card"><div class="note" style="text-align:center">${legLabel(m.id)} · ${t>=TICKSN?'Maç bitti':`Dakika ${t*3}'`}</div>
+      <div class="score"><small>${esc(ps[m.a].name)}${cards(m.a)}</small><span>${ga} – ${gb}</span><small>${esc(ps[m.b].name)}${cards(m.b)}</small></div>
+      <div class="feed">${[...shown].reverse().map(e=>`<div>${esc(e.x)}</div>`).join('')||'<div class="note">Henüz pozisyon yok…</div>'}</div></div>`;
+    }
+  }
   let action='';
-  if(!done&&!busy){const [a,b]=G.fixtures[G.fi];action=`<div class="card note">${G.legs&&G.fi>=G.legs&&G.fixtures.length>G.legs?'Rövanş':'Sıradaki maç'}: ${esc(ps[a].name)} – ${esc(ps[b].name)} (${G.fi+1}/${G.fixtures.length}) birazdan başlıyor…</div>`}
+  if(!running&&G.pending)action=pendingCard();
+  else if(!running&&G.fi<G.fixtures.length)action=`<div class="card note">Sıradaki maç hazırlanıyor…</div>`;
   let win='';
-  if(done&&G.champ!==null&&!busy)win=`<div class="card win pop"><div class="big">🏆</div><h2>${esc(ps[G.champ].name)} kazandı!</h2>${G.tiebreak?'<div class="note">Puan, averaj ve gol sayısı eşit olduğu için penaltılarla belirlendi.</div>':''}${topScorerLine()}${G.isHost?`<button class="btn" style="margin-top:12px" onclick="sendAct({type:'newgame'})">Aynı odada yeni oyun</button>`:'<div class="note" style="margin-top:8px">Kurucu yeni oyun başlatabilir.</div>'}</div>`;
+  if(G.fi>=G.fixtures.length&&G.champ!==null&&!running)win=`<div class="card win pop"><div class="big">🏆</div><h2>${esc(ps[G.champ].name)} kazandı!</h2>${G.tiebreak?'<div class="note">Puan, averaj, atılan gol ve fair play eşit olduğu için kura ile belirlendi.</div>':''}${topScorerLine()}${G.isHost?`<button class="btn" style="margin-top:12px" onclick="sendAct({type:'newgame'})">Aynı odada yeni oyun</button>`:'<div class="note" style="margin-top:8px">Kurucu yeni oyun başlatabilir.</div>'}</div>`;
   return `<div class="top"><h1>⚽ Transfer Savaşı</h1><span class="pill">Oda ${esc(G.code)} · Maç simülasyonu</span></div>
-  ${win}<div class="layout" style="margin-top:${win?14:0}px"><div style="display:grid;gap:14px">${action}${live}${kingHtml()}<div class="card"><b>Puan durumu</b><table><tr><th>#</th><th>Takım</th><th>O</th><th>G</th><th>B</th><th>M</th><th>Av</th><th>P</th></tr>${tbl}</table></div></div>
+  ${win}<div class="layout" style="margin-top:${win?14:0}px"><div style="display:grid;gap:14px">${action}${live}${kingHtml()}<div class="card"><b>Puan durumu</b><table class="tbl"><tr><th>#</th><th>Takım</th><th>O</th><th>G</th><th>B</th><th>M</th><th>AG</th><th>YG</th><th>Av</th><th>P</th></tr>${tbl}</table>
+  <div class="note" style="margin-top:8px">AG: atılan gol · YG: yenilen gol · Av: averaj. Sıralama: puan → averaj → atılan gol → fair play (FP: sarı 1, kırmızı 3 puan; az olan öne geçer).</div></div></div>
   <div style="display:grid;gap:10px">${squads}</div></div>`;
 }
 
