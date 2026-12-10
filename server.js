@@ -65,7 +65,11 @@ function startGame(r) {
   const S = r.s;
   let k = 1;
   while (S.players.length < S.n) { S.players.push(mkPlayer('bot' + k, 'Bot ' + k, true)); k++; }
-  S.queue = [...POOL].sort(() => Math.random() - .5).slice(0, S.n * SLOTS);
+  { // Fisher-Yates: havuzdan tamamen rastgele (pozisyondan bağımsız) seçim
+    const a = [...POOL];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    S.queue = a.slice(0, S.n * SLOTS);
+  }
   S.idx = 0; S.auc = null; S.last = null; S.phase = 'auction'; S.log = ['⚽ Oyun başladı!'];
   S.starts = S.players.map(() => 0);
   nextAuction(r);
