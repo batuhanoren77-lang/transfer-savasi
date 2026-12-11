@@ -35,12 +35,12 @@ function genCode() {
 const newPid = () => crypto.randomBytes(9).toString('hex');
 const mkPlayer = (pid, name, bot) => ({ pid, name, bot, tokens: START_TOKENS, squad: [] });
 
-function createRoom(name, n, mode) {
+function createRoom(name, n, mode, sealed) {
   const code = genCode();
   if (!code) return null;
   const pid = newPid();
   const r = { code, hostPid: pid, clients: new Set(), tt: null, touched: Date.now(),
-    s: { phase: 'lobby', n, mode, players: [mkPlayer(pid, name, false)], log: [], rev: 0 } };
+    s: { phase: 'lobby', n, mode, sealed, players: [mkPlayer(pid, name, false)], log: [], rev: 0 } };
   rooms.set(code, r);
   return { r, pid };
 }
@@ -50,7 +50,13 @@ function payload(r, pid) {
   const o = { ...S, queue: undefined, qlen: S.queue ? S.queue.length : 0,
     players: S.players.map(p => ({ name: p.name, bot: p.bot, tokens: p.tokens, squad: p.squad })),
     me: S.players.findIndex(p => p.pid === pid), isHost: pid === r.hostPid, code: r.code, now: Date.now() };
-  if (S.auc) o.auc = { ...S.auc, val: undefined };
+  if (S.auc) {
+    o.auc = { ...S.auc, val: undefined };
+    if (S.auc.sealed) {            // kapalı zarf: başkalarının tekliflerini gizle, sadece kimin onayladığını göster
+      const el = Object.keys(S.auc.val).map(Number);
+      o.auc = { ...o.auc, bids: undefined, elig: el, sub: S.players.map((p, i) => S.auc.bids[i] !== undefined), myBid: S.auc.bids[o.me] };
+    }
+  }
   return JSON.stringify(o);
 }
 function broadcast(r) {
@@ -79,6 +85,7 @@ function startGame(r) {
   }
   S.idx = 0; S.auc = null; S.last = null; S.phase = 'auction'; S.log = ['⚽ Oyun başladı!'];
   S.starts = S.players.map(() => 0);
+  S.sealedN = S.sealed ? S.players.length : 0;   // oyuncu sayısı kadar ilk açık artırma kapalı zarf
   nextAuction(r);
 }
 function botValue(r, i, pl) {
@@ -106,6 +113,7 @@ function botValue(r, i, pl) {
 function nextAuction(r) {
   const S = r.s;
   if (S.idx >= S.queue.length) return startSim(r);
+  if (S.idx < (S.sealedN || 0)) return nextSealed(r);
   const pl = S.queue[S.idx];
   const elig = S.players.map((p, i) => i).filter(i => empty(r, i) > 0);
   // Açılışı başlatma sayısı eşit (ya da eşite en yakın) olsun: en az başlatmış oyunculardan rastgele biri çıkar.
@@ -123,6 +131,78 @@ function nextAuction(r) {
   commit(r);
   const a = S.auc;
   later(r, 1600, () => { if (S.auc === a) { a.spin = false; armTurn(r); commit(r); } });
+}
+/* ---------- Kapalı zarf açık artırması ---------- */
+const SEALED_MS = 45000, TIE_PAUSE_MS = 5000;
+function nextSealed(r) {
+  const S = r.s, pl = S.queue[S.idx];
+  const val = {};
+  S.players.forEach((p, i) => { if (empty(r, i) > 0) val[i] = botValue(r, i, pl); });
+  const a = S.auc = { pl, sealed: true, bids: {}, passed: [], bid: 0, leader: null, turn: -1, val, spin: true, deadline: null, min: 1, round: 1, history: [], tie: null };
+  S.log.unshift(`✉️ Kapalı zarf açık artırması: ${pl.name}`);
+  commit(r);
+  later(r, 1800, () => { if (S.auc === a) openSealed(r, a); });
+}
+// Teklif turunu aç (ilk tur ya da eşitlik sonrası yeniden teklif)
+function openSealed(r, a) {
+  const S = r.s;
+  a.spin = false; a.tie = null; a.bids = {};
+  a.deadline = Date.now() + SEALED_MS * K;
+  Object.keys(a.val).map(Number).forEach(i => {
+    if (!S.players[i].bot) return;
+    later(r, rnd(1500, 6000), () => {
+      if (S.auc !== a || a.bids[i] !== undefined || a.round === undefined) return;
+      const rd = a.round;
+      const want = Math.round(a.val[i] * rnd(.85, 1.2)) + (rd > 1 ? Math.floor(rnd(0, 2.5)) : 0);
+      sealedBid(r, i, Math.max(a.min, Math.min(maxBid(r, i), want)), rd);
+    });
+  });
+  clearTimeout(r.tt);
+  const rd = a.round;
+  r.tt = later(r, SEALED_MS, () => { if (S.auc === a && a.round === rd) revealSealed(r); });
+  commit(r);
+}
+function sealedBid(r, i, amt, rd) {
+  const a = r.s.auc;
+  if (!a || !a.sealed || a.spin || a.val[i] === undefined || a.bids[i] !== undefined) return false;
+  if (rd !== undefined && rd !== a.round) return false;
+  a.bids[i] = clamp(Math.floor(+amt) || a.min, a.min, maxBid(r, i));
+  r.s.log.unshift(`✉️ ${r.s.players[i].name} zarfını kapattı`);
+  commit(r);
+  const round = a.round;
+  if (Object.keys(a.val).every(k => a.bids[k] !== undefined)) later(r, 700, () => { if (r.s.auc === a && a.round === round) revealSealed(r); });
+  return true;
+}
+function revealSealed(r) {
+  const S = r.s, a = S.auc;
+  if (!a || !a.sealed || a.spin) return;
+  clearTimeout(r.tt);
+  const el = Object.keys(a.val).map(Number);
+  el.forEach(i => { if (a.bids[i] === undefined) a.bids[i] = a.min; });   // süre dolunca en düşük zorunlu teklif
+  const max = Math.max(...el.map(i => a.bids[i]));
+  const cand = el.filter(i => a.bids[i] === max);
+  const bids = el.map(i => ({ i, amt: a.bids[i] })).sort((x, y) => y.amt - x.amt);
+  // Eşitlik: eşit verenler yeniden teklif verir, daha azını verenler elenir (kimse artıramıyorsa kura)
+  if (cand.length > 1 && cand.some(i => maxBid(r, i) > max)) {
+    a.history.push({ bids });
+    const keep = {}; cand.forEach(i => keep[i] = a.val[i]);
+    a.val = keep; a.min = max; a.round++; a.spin = true; a.bids = {};
+    a.tie = { bids, tied: cand, min: max };
+    S.log.unshift(`⚖️ Eşitlik! ${cand.map(i => S.players[i].name).join(', ')} ${max} jetonda eşit, yeniden teklif verecek`);
+    commit(r);
+    later(r, TIE_PAUSE_MS, () => { if (S.auc === a) openSealed(r, a); });
+    return;
+  }
+  const forced = cand.length > 1;                    // artıramayan eşitlikte kura
+  const wi = pick(cand), price = max, w = S.players[wi];
+  w.tokens -= price;
+  w.squad.push({ ...a.pl, paid: price });
+  S.log.unshift(`✅ ${a.pl.name} → ${w.name} (${price} jeton, kapalı zarf)`);
+  S.last = { pl: a.pl, w: wi, bid: price, sealed: true, bids, forced, rounds: [...a.history, { bids }] };
+  S.auc = null; S.idx++;
+  commit(r);
+  const idx = S.idx;
+  later(r, 8000, () => { if (S.idx === idx && !S.auc && S.phase === 'auction') nextAuction(r); });
 }
 function armTurn(r) {
   const S = r.s, a = S.auc;
@@ -392,7 +472,7 @@ function newGame(r) {
   const S = r.s;
   clearTimeout(r.tt); clearTimeout(r.pt);
   const humans = S.players.filter(p => !p.bot).map(p => mkPlayer(p.pid, p.name, false));
-  r.s = { phase: 'lobby', n: Math.max(S.n, humans.length), mode: S.mode, players: humans, log: [], rev: S.rev };
+  r.s = { phase: 'lobby', n: Math.max(S.n, humans.length), mode: S.mode, sealed: S.sealed, players: humans, log: [], rev: S.rev };
   commit(r);
 }
 
@@ -421,9 +501,18 @@ function act(r, pid, b) {
       if (S.phase !== 'sim' || !p || !p.botsOnly) return 'Şimdi olmaz.';
       startMatch(r); return null;
     }
+    case 'sbid': {
+      const a = S.auc;
+      if (S.phase !== 'auction' || !a || !a.sealed || a.spin) return 'Şimdi teklif verilemez.';
+      if (a.val[seat] === undefined) return 'Bu turda teklif veremezsin.';
+      if (a.bids[seat] !== undefined) return 'Zarfın zaten kapalı.';
+      const amt = Math.floor(+b.amount);
+      if (!(amt >= a.min) || amt > maxBid(r, seat)) return `Teklif ${a.min} ile ${maxBid(r, seat)} arasında olmalı.`;
+      sealedBid(r, seat, amt); return null;
+    }
     case 'bid': case 'pass': {
       const a = S.auc;
-      if (S.phase !== 'auction' || !a || a.spin || a.turn !== seat) return 'Sıra sende değil.';
+      if (S.phase !== 'auction' || !a || a.sealed || a.spin || a.turn !== seat) return 'Sıra sende değil.';
       if (b.type === 'bid') { const amt = Math.floor(+b.amount); if (!(amt > a.bid) || amt > maxBid(r, seat)) return 'Geçersiz teklif.'; bid(r, seat, amt); }
       else { if (a.leader === null) return 'Açılışta pas geçilemez.'; pass(r, seat); }
       return null;
@@ -479,10 +568,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
       const b = await readBody(req);
       if (url.pathname === '/api/create') {
-        const name = clean(b.name, 14), n = Math.min(6, Math.max(2, parseInt(b.n) || 4)), mode = b.mode === 'super' ? 'super' : 'world';
+        const name = clean(b.name, 14), n = Math.min(6, Math.max(2, parseInt(b.n) || 4)), mode = b.mode === 'super' ? 'super' : 'world', sealed = !!b.sealed;
         if (!name) return json(res, 400, { error: 'Adını yaz.' });
         if (rooms.size > 300) return json(res, 503, { error: 'Sunucu dolu, biraz sonra dene.' });
-        const o = createRoom(name, n, mode);
+        const o = createRoom(name, n, mode, sealed);
         if (!o) return json(res, 503, { error: 'Oda açılamadı.' });
         return json(res, 200, { code: o.r.code, pid: o.pid });
       }

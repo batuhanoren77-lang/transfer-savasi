@@ -114,7 +114,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 
-let G=null,code=null,pid=null,es=null,errMsg='',homeN=4,homeMode='world',myName=lsGet('tv_name')||'',skew=0,myAmt=1,lastKey='';
+let G=null,code=null,pid=null,es=null,errMsg='',homeN=4,homeMode='world',homeSealed=false,sealAmt=1,sealKey='',myName=lsGet('tv_name')||'',skew=0,myAmt=1,lastKey='';
 
 async function api(p,body){
   try{
@@ -125,7 +125,7 @@ async function api(p,body){
 async function createGame(){
   if(!myName){errMsg='Önce adını yaz.';return render()}
   lsSet('tv_name',myName);
-  const r=await api('/api/create',{name:myName,n:homeN,mode:homeMode});
+  const r=await api('/api/create',{name:myName,n:homeN,mode:homeMode,sealed:homeSealed});
   if(r.error){errMsg=r.error;return render()}
   lsSet('tv_'+r.code,r.pid);connect(r.code,r.pid);
 }
@@ -178,7 +178,7 @@ function render(){
   if(!G){el.innerHTML=err+viewHome();return}
   const f=document.activeElement&&document.activeElement.id;
   el.innerHTML=err+(G.phase==='lobby'?viewLobby():G.phase==='auction'?viewAuction():viewSim());
-  if(f==='amt'){const a=$('#amt');if(a)a.focus()}
+  if(f==='amt'){const a=$('#amt');if(a){a.focus();try{a.setSelectionRange(a.value.length,a.value.length)}catch(e){}}}
 }
 function viewHome(){
   const h=(location.hash||'').replace('#','').toUpperCase();
@@ -192,6 +192,9 @@ function viewHome(){
    <div class="note" style="margin:12px 0 6px">Futbolcu havuzu</div>
    <div class="chips"><button class="chip ${homeMode==='world'?'on':''}" onclick="homeMode='world';render()">🌍 Genel</button><button class="chip ${homeMode==='super'?'on':''}" onclick="homeMode='super';render()">🇹🇷 Süper Lig</button></div>
    <div class="note" style="margin-top:4px">${homeMode==='super'?'Sadece Trendyol Süper Lig oyuncuları çıkar.':'Dünya genelinden 300+ futbolcu.'}</div>
+   <div class="note" style="margin:12px 0 6px">✉️ Kapalı zarf modu</div>
+   <div class="chips"><button class="chip ${!homeSealed?'on':''}" onclick="homeSealed=false;render()">Kapalı</button><button class="chip ${homeSealed?'on':''}" onclick="homeSealed=true;render()">Açık</button></div>
+   <div class="note" style="margin-top:4px">${homeSealed?`Oyunun ilk açık artırmaları (oyuncu sayısı kadar) kapalı zarfla yapılır: herkes gizlice en az 1 jeton teklif yazar (pas yok), en yüksek teklif alır. En yüksekte eşitlik olursa eşit verenler yeniden teklif verir, diğerleri elenir.`:'Tüm açık artırmalar normal (sırayla teklif) yapılır.'}</div>
    <button class="btn" style="width:100%;margin-top:12px" onclick="createGame()">Oda kur</button>
    <h3>Odaya katıl</h3>
    <div class="row"><input type="text" id="jc" maxlength="4" placeholder="ABCD" value="${/^[A-Z]{4}$/.test(h)?h:''}" style="width:120px;text-transform:uppercase;letter-spacing:4px;font-weight:800">
@@ -203,7 +206,7 @@ function viewLobby(){
   const host=G.isHost;
   const seats=[];for(let i=0;i<G.n;i++){const p=G.players[i];seats.push(p?`<div class="pl ${i===G.me?'me':''}"><b>🧑 ${esc(p.name)}</b> ${i===G.me?'<span class="note">(sen)</span>':''} ${i===0?'<span class="note">· kurucu</span>':''}</div>`:`<div class="pl note">Boş koltuk… arkadaşını bekliyor</div>`)}
   const link=location.href.split('#')[0]+'#'+G.code;
-  return `<div class="top"><h1>⚽ Transfer Savaşı Online</h1><span class="pill">Bekleme odası · ${G.mode==='super'?'🇹🇷 Süper Lig':'🌍 Genel'}</span></div>
+  return `<div class="top"><h1>⚽ Transfer Savaşı Online</h1><span class="pill">Bekleme odası · ${G.mode==='super'?'🇹🇷 Süper Lig':'🌍 Genel'}${G.sealed?' · ✉️ Kapalı zarf':''}</span></div>
   <div class="card" style="max-width:560px;margin:0 auto;text-align:center">
    <div class="note">Oda kodu</div><div class="code">${esc(G.code)}</div>
    <div class="note" style="word-break:break-all">Arkadaşların bu linkle girebilir:<br><b>${esc(link)}</b></div>
@@ -230,8 +233,36 @@ function viewAuction(){
         <div class="avatar" style="background:${COL[l.pl.pos]}">${esc(ini(l.pl.name))}</div>
         <div class="sold-name">${esc(l.pl.name)}</div>
         <div class="sold-to">${mine?'🎉 <b>Sen aldın!</b>':`Yeni takımı: <b>${esc(w.name)}</b>`}</div>
-        <div class="sold-price">${l.bid} 🪙</div><div class="sold-sub">jetona alındı${mine?'':' · '+esc(w.name)}</div></div>`;
+        <div class="sold-price">${l.bid} 🪙</div><div class="sold-sub">jetona alındı${mine?'':' · '+esc(w.name)}</div>
+        ${l.sealed?`<div style="margin-top:10px;text-align:left">${(l.rounds||[{bids:l.bids}]).map((rd,k,arr)=>`<div class="note" style="text-align:center;margin-top:6px">✉️ ${arr.length>1?(k+1)+'. tur'+(k<arr.length-1?' (eşitlik)':' (son tur)'):'Kapalı zarf teklifleri'}</div>${rd.bids.map(b=>`<div class="statrow" style="grid-template-columns:1fr auto"><span class="l">${k===arr.length-1&&b.i===l.w?'🏆 ':''}${esc(G.players[b.i].name)}</span><b>${b.amt} 🪙</b></div>`).join('')}`).join('')}${l.forced?'<div class="note" style="text-align:center;margin-top:6px">Eşit teklif artırılamadı: kura ile belirlendi.</div>':''}</div>`:''}</div>`;
     }else main=`<div class="card">Hazırlanıyor…</div>`;
+  }else if(a.sealed){
+    const pl=a.pl,mine=a.elig.includes(me),done=a.sub[me];
+    const total=G.sealedN||0;
+    const head=`<div class="note" style="text-align:center;margin-bottom:6px">✉️ Kapalı zarf açık artırması · ${Math.min(G.idx+1,total)} / ${total}</div>`;
+    const card=`<div class="pc"><div class="avatar" style="background:${COL[pl.pos]}">${esc(ini(pl.name))}</div>
+      <div style="flex:1;min-width:150px"><span class="pos ${pl.pos}">${POSTR[pl.pos]}</span><h2 style="margin:4px 0">${esc(pl.name)}</h2><div class="note">Yaklaşık piyasa değeri: €${pl.val}M</div></div>
+      <div style="text-align:center"><div class="ovr">${pl.ovr}</div><div class="note">Reyting</div></div></div>`;
+    const names=arr=>arr.map(i=>esc(G.players[i].name)).join(', ');
+    if(a.spin&&a.tie)main=`<div class="card pop">${head}<div style="text-align:center"><div class="stamp" style="position:static;display:inline-block">⚖️ EŞİTLİK!</div></div>${card}<div class="bidbox"><div class="note" style="text-align:center">${a.round-1}. tur teklifleri</div>${a.tie.bids.map(b=>`<div class="statrow" style="grid-template-columns:1fr auto"><span class="l">${a.tie.tied.includes(b.i)?'⚖️ ':'❌ '}${esc(G.players[b.i].name)}</span><b>${b.amt} 🪙</b></div>`).join('')}
+      <div class="mvp" style="margin-top:10px"><b>${names(a.tie.tied)}</b> ${a.tie.min} jetonda eşit. Yeniden teklif verecekler (en az ${a.tie.min} jeton), diğerleri elendi.</div></div></div>`;
+    else if(a.spin)main=`<div class="card pop">${head}${card}<div class="note" style="text-align:center;margin-top:8px">Zarflar hazırlanıyor…</div></div>`;
+    else{
+      const mb=G.players[me].tokens-(SLOTS-G.players[me].squad.length-1),mn=a.min||1;
+      const key=G.idx+':'+a.round;
+      if(sealKey!==key){sealKey=key;sealAmt=Math.min(mb,Math.max(mn,Math.round(a.pl.val/10)))}
+      sealAmt=Math.max(mn,Math.min(mb,sealAmt|0));
+      const sts=G.players.map((p,i)=>a.elig.includes(i)?`<div>${a.sub[i]?'✅':'⏳'} ${esc(p.name)}${i===me?' (sen)':''}</div>`:'').join('');
+      let ctrl;
+      if(!mine)ctrl=`<div class="note">${a.round>1?'Eşitlikte elendin, bu tur izliyorsun.':'Bu turda teklif veremezsin (kadron dolu).'}</div>`;
+      else if(done)ctrl=`<div class="mvp">🔒 Zarfın kapandı: <b>${a.myBid} 🪙</b><div class="note">Diğer oyuncular bekleniyor… <span class="timer" id="tm"></span></div></div>`;
+      else ctrl=`<div class="note" style="margin-bottom:6px">${a.round>1?`<b>Eşitlik turu:</b> `:''}Kaç jeton vermek istiyorsun? <span class="timer" id="tm"></span> · En az <b>${mn}</b>, en fazla <b>${mb}</b> (kalan her slot için 1 jeton ayrılır). Pas yok. Süre dolarsa ${mn} jeton sayılır.</div>
+        <div class="row" style="justify-content:center;gap:10px"><button class="btn ghost" style="font-size:22px;width:56px" onclick="sealAmt=Math.max(${mn},sealAmt-1);render()">−</button>
+        <input id="amt" type="text" inputmode="numeric" pattern="[0-9]*" value="${sealAmt}" oninput="sealAmt=parseInt(this.value.replace(/\\D/g,''))||0" style="width:96px;text-align:center;font-size:26px;font-weight:800">
+        <button class="btn ghost" style="font-size:22px;width:56px" onclick="sealAmt=Math.min(${mb},sealAmt+1);render()">+</button></div>
+        <button class="btn" style="width:100%;margin-top:10px;font-size:17px" onclick="sendAct({type:'sbid',amount:Math.min(${mb},Math.max(${mn},sealAmt|0))})">✉️ Zarfı kapat ve onayla</button>`;
+      main=`<div class="card pop">${head}${card}<div class="bidbox"><div class="note">Teklifler gizli; herkes onaylayınca açılır.${a.round>1?` Eşitlik turu (${a.round}. tur).`:''}</div><div style="margin:6px 0">${sts}</div>${ctrl}</div></div>`;
+    }
   }else if(a.spin){
     main=`<div class="card pop"><div class="note">Açık artırmayı başlatan</div><h2>🎲 ${esc(G.players[a.starter].name)}</h2>${a.opener!==a.starter?`<div class="note">Kadrosu dolu · ilk teklifi <b>${esc(G.players[a.opener].name)}</b> yapacak</div>`:''}<div class="avatar" style="background:${COL[a.pl.pos]};margin-top:8px">${esc(ini(a.pl.name))}</div><div style="margin-top:6px"><b>${esc(a.pl.name)}</b></div></div>`;
   }else{
