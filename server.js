@@ -5,7 +5,13 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const POOL = require('./players.js');
+const { WORLD, SUPER } = require('./players.js');
+const poolOf = mode => mode === 'super' ? SUPER : WORLD;
+// Botların değer biçmesi havuza göre ayarlanır (Süper Lig'de reytingler daha düşük olduğu için)
+const refOf = mode => {
+  const o = poolOf(mode).map(p => p.ovr).sort((a, b) => a - b);
+  return { lo: o[Math.floor(o.length * .1)], hi: o[Math.floor(o.length * .95)] };
+};
 
 const PORT = process.env.PORT || 3000;
 const K = process.env.FAST ? 0.03 : 1;           // test için zamanları kısaltır
@@ -29,12 +35,12 @@ function genCode() {
 const newPid = () => crypto.randomBytes(9).toString('hex');
 const mkPlayer = (pid, name, bot) => ({ pid, name, bot, tokens: START_TOKENS, squad: [] });
 
-function createRoom(name, n) {
+function createRoom(name, n, mode) {
   const code = genCode();
   if (!code) return null;
   const pid = newPid();
   const r = { code, hostPid: pid, clients: new Set(), tt: null, touched: Date.now(),
-    s: { phase: 'lobby', n, players: [mkPlayer(pid, name, false)], log: [], rev: 0 } };
+    s: { phase: 'lobby', n, mode, players: [mkPlayer(pid, name, false)], log: [], rev: 0 } };
   rooms.set(code, r);
   return { r, pid };
 }
@@ -66,7 +72,8 @@ function startGame(r) {
   let k = 1;
   while (S.players.length < S.n) { S.players.push(mkPlayer('bot' + k, 'Bot ' + k, true)); k++; }
   { // Fisher-Yates: havuzdan tamamen rastgele (pozisyondan bağımsız) seçim
-    const a = [...POOL];
+    const a = [...poolOf(S.mode)];
+    S.ref = refOf(S.mode);
     for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
     S.queue = a.slice(0, S.n * SLOTS);
   }
@@ -75,10 +82,25 @@ function startGame(r) {
   nextAuction(r);
 }
 function botValue(r, i, pl) {
-  let v = Math.pow(Math.max(0, pl.ovr - 70) / 20, 2) * 10 * (START_TOKENS / 25) * rnd(.75, 1.25);
-  const sq = r.s.players[i].squad;
-  if (pl.pos === 'GK') v *= sq.some(x => x.pos === 'GK') ? .3 : 1.15;
-  else if (sq.filter(x => x.pos === pl.pos).length >= 2) v *= .7;
+  const S = r.s, ref = S.ref || { lo: 70, hi: 90 };
+  const z = clamp((pl.ovr - ref.lo) / Math.max(1, ref.hi - ref.lo), 0, 1.15);
+  let v = z * z * 10 * (START_TOKENS / 25) * rnd(.75, 1.25) + 1;
+  const sq = S.players[i].squad, e = empty(r, i);
+  const have = pos => sq.filter(x => x.pos === pos).length;
+  // Dengeli kadro: eksik mevkiler (1 kaleci + defans + orta saha + forvet) öncelikli
+  const missing = ['GK', 'DEF', 'MID', 'FWD'].filter(p => have(p) === 0);
+  const need = missing.includes(pl.pos);
+  if (need) {
+    v *= missing.length >= e ? 2.2 : 1.5;          // kalan slotlar sadece eksikleri kapatmaya yetiyorsa çok istekli
+    v = Math.max(v, Math.min(4, 1 + START_TOKENS / 6));
+  } else {
+    if (pl.pos === 'GK') v *= .12;                  // ikinci kaleciye neredeyse hiç para vermez
+    else if (have(pl.pos) >= 2) v *= .45;
+    if (missing.length >= e) v *= .15;              // kalan slotlar eksikler için ayrıldı
+  }
+  // Slot başına düşen jeton fazlaysa daha cömert, azsa daha tutumlu
+  const per = S.players[i].tokens / Math.max(1, e);
+  v *= clamp(per / (START_TOKENS / 5), .75, 1.5);
   return Math.max(1, Math.round(v));
 }
 function nextAuction(r) {
@@ -182,6 +204,7 @@ const YELLOW_P = 0.028, RED_P = 0.0018;     // her dakika-diliminde kart ihtimal
 const RED_KEEP = 0.5;                       // kırmızı kartlı oyuncunun katkısından geriye kalan oran
 const attOf = x => x.pos === 'FWD' ? x.ovr - 1 : x.pos === 'MID' ? x.ovr - 14 : x.pos === 'DEF' ? x.ovr - 24 : x.ovr - 48;
 const defOf = x => x.pos === 'DEF' ? x.ovr : x.pos === 'MID' ? x.ovr - 14 : x.pos === 'FWD' ? x.ovr - 26 : x.ovr - 38;
+const VAR_P = 0.04;                          // gol başına VAR ile iptal ihtimali (~%12-15 maçta bir gol iptal)
 const SHOT = 0.38, CONV = 0.32, BALANCE = 1.5;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -234,7 +257,7 @@ function genMatch(r, a, b, opt = {}) {
   const S = r.s, Rs = [roster(S.players[a]), roster(S.players[b])], idx = [a, b];
   const reds = [new Set(), new Set()];
   const ps = Rs.map(R => Object.fromEntries(R.players.map(p => [p.name, { g: 0, sv: 0, yc: 0, rc: 0 }])));
-  const st = { poss: [0, 0], shots: [0, 0], sot: [0, 0], saves: [0, 0], yc: [0, 0], rc: [0, 0] };
+  const st = { var: [0, 0], poss: [0, 0], shots: [0, 0], sot: [0, 0], saves: [0, 0], yc: [0, 0], rc: [0, 0] };
   const g = [0, 0], ev = [];
   const weighted = (list, wf) => {
     if (!list.length) return null;
@@ -279,7 +302,14 @@ function genMatch(r, a, b, opt = {}) {
       const tmName = S.players[idx[at]].name;
       if (Math.random() < pg) {
         g[at]++; ps[at][who.name].g++; st.sot[at]++;
-        ev.push({ t, g: at === 0 ? 'a' : 'b', p: who.name, tm: idx[at], x: `${t * 3}' ⚽ GOL! ${who.name} (${tmName})` });
+        const gk = at === 0 ? 'a' : 'b';
+        ev.push({ t, g: gk, p: who.name, tm: idx[at], x: `${t * 3}' ⚽ GOL! ${who.name} (${tmName})` });
+        if (opt.forceVar || Math.random() < VAR_P) {
+          // VAR incelemesi: gol iptal (skor ve gol sayıları geri alınır)
+          const why = ['ofsayt', 'faul', 'el ile oynama'][Math.floor(Math.random() * 3)], tt = Math.min(TICKS, t + 1);
+          g[at]--; ps[at][who.name].g--; st.var[at]++;
+          ev.push({ t: tt, g: '-' + gk, c: 'var', p: who.name, tm: idx[at], x: `${tt * 3}' 🖥️ VAR: ${who.name}'in golü iptal edildi (${why})` });
+        }
       } else if (Math.random() < .45) {
         st.sot[at]++; st.saves[df]++;
         const kp = Rs[df].players.find(x => x.keeper);
@@ -306,7 +336,7 @@ function genMatch(r, a, b, opt = {}) {
   ratings.forEach((list, tm) => list.forEach(p => { if (!motm || p.r > motm.r || (p.r === motm.r && p.g > motm.g)) motm = { ...p, tm: idx[tm] }; }));
   const pc = Math.round(100 * st.poss[0] / TICKS);
   return { id: S.fi, a, b, ga: g[0], gb: g[1], ev, done: false, tickMs: TICK_MS * K, startAt: 0,
-    stats: { poss: [pc, 100 - pc], shots: st.shots, sot: st.sot, saves: st.saves, yc: st.yc, rc: st.rc }, ratings, motm };
+    stats: { poss: [pc, 100 - pc], shots: st.shots, sot: st.sot, saves: st.saves, yc: st.yc, rc: st.rc, var: st.var }, ratings, motm };
 }
 
 /* sıradaki maç: iki oyuncu da onay verince başlar (botlar otomatik onaylı) */
@@ -345,7 +375,7 @@ function finishMatch(r) {
   else { ta.d++; tb.d++; ta.p++; tb.p++; }
   S.fp[m.a] += m.stats.yc[0] + 3 * m.stats.rc[0];
   S.fp[m.b] += m.stats.yc[1] + 3 * m.stats.rc[1];
-  m.ev.forEach(e => { if (e.g) { const g = S.goals[e.p] || (S.goals[e.p] = { n: 0, t: e.tm }); g.n++; } });
+  m.ev.forEach(e => { if (e.g) { const g = S.goals[e.p] || (S.goals[e.p] = { n: 0, t: e.tm }); g.n += e.g[0] === '-' ? -1 : 1; } });
   m.done = true; S.fi++;
   S.log.unshift(`🏁 ${S.players[m.a].name} ${m.ga}–${m.gb} ${S.players[m.b].name}`);
   if (S.fi >= S.fixtures.length) {
@@ -362,7 +392,7 @@ function newGame(r) {
   const S = r.s;
   clearTimeout(r.tt); clearTimeout(r.pt);
   const humans = S.players.filter(p => !p.bot).map(p => mkPlayer(p.pid, p.name, false));
-  r.s = { phase: 'lobby', n: Math.max(S.n, humans.length), players: humans, log: [], rev: S.rev };
+  r.s = { phase: 'lobby', n: Math.max(S.n, humans.length), mode: S.mode, players: humans, log: [], rev: S.rev };
   commit(r);
 }
 
@@ -449,10 +479,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname.startsWith('/api/')) {
       const b = await readBody(req);
       if (url.pathname === '/api/create') {
-        const name = clean(b.name, 14), n = Math.min(6, Math.max(2, parseInt(b.n) || 4));
+        const name = clean(b.name, 14), n = Math.min(6, Math.max(2, parseInt(b.n) || 4)), mode = b.mode === 'super' ? 'super' : 'world';
         if (!name) return json(res, 400, { error: 'Adını yaz.' });
         if (rooms.size > 300) return json(res, 503, { error: 'Sunucu dolu, biraz sonra dene.' });
-        const o = createRoom(name, n);
+        const o = createRoom(name, n, mode);
         if (!o) return json(res, 503, { error: 'Oda açılamadı.' });
         return json(res, 200, { code: o.r.code, pid: o.pid });
       }

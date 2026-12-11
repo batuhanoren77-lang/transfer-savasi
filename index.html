@@ -114,7 +114,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 
-let G=null,code=null,pid=null,es=null,errMsg='',homeN=4,myName=lsGet('tv_name')||'',skew=0,myAmt=1,lastKey='';
+let G=null,code=null,pid=null,es=null,errMsg='',homeN=4,homeMode='world',myName=lsGet('tv_name')||'',skew=0,myAmt=1,lastKey='';
 
 async function api(p,body){
   try{
@@ -125,7 +125,7 @@ async function api(p,body){
 async function createGame(){
   if(!myName){errMsg='Önce adını yaz.';return render()}
   lsSet('tv_name',myName);
-  const r=await api('/api/create',{name:myName,n:homeN});
+  const r=await api('/api/create',{name:myName,n:homeN,mode:homeMode});
   if(r.error){errMsg=r.error;return render()}
   lsSet('tv_'+r.code,r.pid);connect(r.code,r.pid);
 }
@@ -189,6 +189,9 @@ function viewHome(){
    <h3>Yeni oda kur</h3>
    <div class="note" style="margin-bottom:6px">Kaç kişi oynayacak? (boş koltuklara bot gelir)</div>
    <div class="chips">${[2,3,4,5,6].map(k=>`<button class="chip ${homeN===k?'on':''}" onclick="homeN=${k};render()">${k}</button>`).join('')}</div>
+   <div class="note" style="margin:12px 0 6px">Futbolcu havuzu</div>
+   <div class="chips"><button class="chip ${homeMode==='world'?'on':''}" onclick="homeMode='world';render()">🌍 Genel</button><button class="chip ${homeMode==='super'?'on':''}" onclick="homeMode='super';render()">🇹🇷 Süper Lig</button></div>
+   <div class="note" style="margin-top:4px">${homeMode==='super'?'Sadece Trendyol Süper Lig oyuncuları çıkar.':'Dünya genelinden 300+ futbolcu.'}</div>
    <button class="btn" style="width:100%;margin-top:12px" onclick="createGame()">Oda kur</button>
    <h3>Odaya katıl</h3>
    <div class="row"><input type="text" id="jc" maxlength="4" placeholder="ABCD" value="${/^[A-Z]{4}$/.test(h)?h:''}" style="width:120px;text-transform:uppercase;letter-spacing:4px;font-weight:800">
@@ -200,7 +203,7 @@ function viewLobby(){
   const host=G.isHost;
   const seats=[];for(let i=0;i<G.n;i++){const p=G.players[i];seats.push(p?`<div class="pl ${i===G.me?'me':''}"><b>🧑 ${esc(p.name)}</b> ${i===G.me?'<span class="note">(sen)</span>':''} ${i===0?'<span class="note">· kurucu</span>':''}</div>`:`<div class="pl note">Boş koltuk… arkadaşını bekliyor</div>`)}
   const link=location.href.split('#')[0]+'#'+G.code;
-  return `<div class="top"><h1>⚽ Transfer Savaşı Online</h1><span class="pill">Bekleme odası</span></div>
+  return `<div class="top"><h1>⚽ Transfer Savaşı Online</h1><span class="pill">Bekleme odası · ${G.mode==='super'?'🇹🇷 Süper Lig':'🌍 Genel'}</span></div>
   <div class="card" style="max-width:560px;margin:0 auto;text-align:center">
    <div class="note">Oda kodu</div><div class="code">${esc(G.code)}</div>
    <div class="note" style="word-break:break-all">Arkadaşların bu linkle girebilir:<br><b>${esc(link)}</b></div>
@@ -262,13 +265,13 @@ function profHtml(i){
   return `<div style="margin:4px 0 6px"><span class="tag">⚔️ Hücum ${f.a}</span><span class="tag">🛡️ Savunma ${f.d}</span><span class="tag">${esc(f.style)}</span>${f.note?`<span class="tag warn">⚠️ ${esc(f.note)}</span>`:''}</div>`;
 }
 function topScorerLine(){
-  const arr=Object.entries(G.goals||{}).map(([name,g])=>({name,n:g.n,t:g.t})).sort((x,y)=>y.n-x.n);
+  const arr=Object.entries(G.goals||{}).map(([name,g])=>({name,n:g.n,t:g.t})).filter(x=>x.n>0).sort((x,y)=>y.n-x.n);
   if(!arr.length)return '';
   const top=arr.filter(x=>x.n===arr[0].n);
   return `<div style="margin-top:8px">👑 Gol kralı: <b>${top.map(x=>esc(x.name)).join(', ')}</b> (${arr[0].n} gol)</div>`;
 }
 function kingHtml(){
-  const arr=Object.entries(G.goals||{}).map(([name,g])=>({name,n:g.n,t:g.t})).sort((x,y)=>y.n-x.n||x.name.localeCompare(y.name,'tr'));
+  const arr=Object.entries(G.goals||{}).map(([name,g])=>({name,n:g.n,t:g.t})).filter(x=>x.n>0).sort((x,y)=>y.n-x.n||x.name.localeCompare(y.name,'tr'));
   if(!arr.length)return '';
   return `<div class="card"><b>👑 Gol krallığı</b><div style="margin-top:6px">${arr.slice(0,8).map((x,k)=>`<div class="king"><span>${k+1}. ${esc(x.name)} <span class="note">· ${esc(G.players[x.t].name)}</span></span><b>${x.n} gol</b></div>`).join('')}</div></div>`;
 }
@@ -288,7 +291,7 @@ function viewStats(){
   return `<div class="top"><h1>📊 Maç sonu</h1><span class="pill">${legLabel(m.id)} · ${m.id+1}/${G.fixtures.length}</span></div>
   <div class="card pop"><div class="score"><small>${esc(ps[m.a].name)}</small><span>${m.ga} – ${m.gb}</span><small>${esc(ps[m.b].name)}</small></div>
    ${m.motm?`<div class="mvp">⭐ Maçın oyuncusu: <b>${esc(m.motm.name)}</b> (${esc(ps[m.motm.tm].name)}) · <b>${m.motm.r.toFixed(1)}</b>/10</div>`:''}
-   ${statRow('Topla oynama',s.poss[0],s.poss[1],true)}${statRow('Şut',s.shots[0],s.shots[1])}${statRow('İsabetli şut',s.sot[0],s.sot[1])}${statRow('Kurtarış',s.saves[0],s.saves[1])}${statRow('Sarı kart',s.yc[0],s.yc[1])}${statRow('Kırmızı kart',s.rc[0],s.rc[1])}
+   ${statRow('Topla oynama',s.poss[0],s.poss[1],true)}${statRow('Şut',s.shots[0],s.shots[1])}${statRow('İsabetli şut',s.sot[0],s.sot[1])}${statRow('Kurtarış',s.saves[0],s.saves[1])}${statRow('Sarı kart',s.yc[0],s.yc[1])}${statRow('Kırmızı kart',s.rc[0],s.rc[1])}${s.var&&(s.var[0]+s.var[1])?statRow('VAR ile iptal edilen gol',s.var[0],s.var[1]):''}
    ${key.length?`<div class="feed" style="margin-top:10px">${key.map(e=>`<div>${esc(e.x)}</div>`).join('')}</div>`:''}
   </div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:12px"><div>${teamBox(0)}</div><div>${teamBox(1)}</div></div>
@@ -318,7 +321,7 @@ function viewSim(){
       live=`<div class="card pop"><div class="note" style="text-align:center">${legLabel(m.id)} · ${esc(ps[m.a].name)} – ${esc(ps[m.b].name)}</div><div class="cd">${sec}</div><div class="note" style="text-align:center">Maç başlıyor…</div></div>`;
     }else{
       const shown=m.ev.filter(e=>e.t<=t);
-      const ga=shown.filter(e=>e.g==='a').length,gb=shown.filter(e=>e.g==='b').length;
+      const cnt=k=>shown.filter(e=>e.g===k).length-shown.filter(e=>e.g==='-'+k).length;const ga=cnt('a'),gb=cnt('b');
       const cards=tm=>{const y=shown.filter(e=>e.c==='y'&&e.tm===tm).length,r=shown.filter(e=>e.c==='r'&&e.tm===tm).length;return (y?` 🟨${y}`:'')+(r?` 🟥${r}`:'')};
       live=`<div class="card"><div class="note" style="text-align:center">${legLabel(m.id)} · ${t>=TICKSN?'Maç bitti':`Dakika ${t*3}'`}</div>
       <div class="score"><small>${esc(ps[m.a].name)}${cards(m.a)}</small><span>${ga} – ${gb}</span><small>${esc(ps[m.b].name)}${cards(m.b)}</small></div>
