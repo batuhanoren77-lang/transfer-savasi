@@ -194,7 +194,7 @@ function viewHome(){
    <div class="note" style="margin-top:4px">${homeMode==='super'?'Sadece Trendyol Süper Lig oyuncuları çıkar.':'Dünya genelinden 300+ futbolcu.'}</div>
    <div class="note" style="margin:12px 0 6px">✉️ Kapalı zarf modu</div>
    <div class="chips"><button class="chip ${!homeSealed?'on':''}" onclick="homeSealed=false;render()">Kapalı</button><button class="chip ${homeSealed?'on':''}" onclick="homeSealed=true;render()">Açık</button></div>
-   <div class="note" style="margin-top:4px">${homeSealed?`Oyunun ilk açık artırmaları (oyuncu sayısı kadar) kapalı zarfla yapılır: herkes gizlice en az 1 jeton teklif yazar (pas yok), en yüksek teklif alır. En yüksekte eşitlik olursa eşit verenler yeniden teklif verir, diğerleri elenir.`:'Tüm açık artırmalar normal (sırayla teklif) yapılır.'}</div>
+   <div class="note" style="margin-top:4px">${homeSealed?`Oyunun ilk açık artırmaları (oyuncu sayısı kadar) kapalı zarfla yapılır: herkes gizlice en az 1 jeton teklif yazar (pas yok), en yüksek teklif alır. En yüksekte eşitlik olursa eşit verenler (eşit tutardan başlayarak) yeniden teklif verir, diğerleri elenir. Teklifler yükseldikçe tur devam eder; yükselmeyip aynı kalırsa kura çekilir.`:'Tüm açık artırmalar normal (sırayla teklif) yapılır.'}</div>
    <button class="btn" style="width:100%;margin-top:12px" onclick="createGame()">Oda kur</button>
    <h3>Odaya katıl</h3>
    <div class="row"><input type="text" id="jc" maxlength="4" placeholder="ABCD" value="${/^[A-Z]{4}$/.test(h)?h:''}" style="width:120px;text-transform:uppercase;letter-spacing:4px;font-weight:800">
@@ -234,7 +234,7 @@ function viewAuction(){
         <div class="sold-name">${esc(l.pl.name)}</div>
         <div class="sold-to">${mine?'🎉 <b>Sen aldın!</b>':`Yeni takımı: <b>${esc(w.name)}</b>`}</div>
         <div class="sold-price">${l.bid} 🪙</div><div class="sold-sub">jetona alındı${mine?'':' · '+esc(w.name)}</div>
-        ${l.sealed?`<div style="margin-top:10px;text-align:left">${(l.rounds||[{bids:l.bids}]).map((rd,k,arr)=>`<div class="note" style="text-align:center;margin-top:6px">✉️ ${arr.length>1?(k+1)+'. tur'+(k<arr.length-1?' (eşitlik)':' (son tur)'):'Kapalı zarf teklifleri'}</div>${rd.bids.map(b=>`<div class="statrow" style="grid-template-columns:1fr auto"><span class="l">${k===arr.length-1&&b.i===l.w?'🏆 ':''}${esc(G.players[b.i].name)}</span><b>${b.amt} 🪙</b></div>`).join('')}`).join('')}${l.forced?'<div class="note" style="text-align:center;margin-top:6px">Eşit teklif artırılamadı: kura ile belirlendi.</div>':''}</div>`:''}</div>`;
+        ${l.sealed?`<div style="margin-top:10px;text-align:left">${(l.rounds||[{bids:l.bids}]).map((rd,k,arr)=>`<div class="note" style="text-align:center;margin-top:6px">✉️ ${arr.length>1?(k+1)+'. tur'+(k<arr.length-1?' (eşitlik)':' (son tur)'):'Kapalı zarf teklifleri'}</div>${rd.bids.map(b=>`<div class="statrow" style="grid-template-columns:1fr auto"><span class="l">${k===arr.length-1&&b.i===l.w?'🏆 ':''}${esc(G.players[b.i].name)}</span><b>${b.amt} 🪙</b></div>`).join('')}`).join('')}${l.forced?'<div class="note" style="text-align:center;margin-top:6px">Teklifler yükselmeden eşit kaldı: kura ile belirlendi.</div>':''}</div>`:''}</div>`;
     }else main=`<div class="card">Hazırlanıyor…</div>`;
   }else if(a.sealed){
     const pl=a.pl,mine=a.elig.includes(me),done=a.sub[me];
@@ -245,12 +245,12 @@ function viewAuction(){
       <div style="text-align:center"><div class="ovr">${pl.ovr}</div><div class="note">Reyting</div></div></div>`;
     const names=arr=>arr.map(i=>esc(G.players[i].name)).join(', ');
     if(a.spin&&a.tie)main=`<div class="card pop">${head}<div style="text-align:center"><div class="stamp" style="position:static;display:inline-block">⚖️ EŞİTLİK!</div></div>${card}<div class="bidbox"><div class="note" style="text-align:center">${a.round-1}. tur teklifleri</div>${a.tie.bids.map(b=>`<div class="statrow" style="grid-template-columns:1fr auto"><span class="l">${a.tie.tied.includes(b.i)?'⚖️ ':'❌ '}${esc(G.players[b.i].name)}</span><b>${b.amt} 🪙</b></div>`).join('')}
-      <div class="mvp" style="margin-top:10px"><b>${names(a.tie.tied)}</b> ${a.tie.min} jetonda eşit. Yeniden teklif verecekler (en az ${a.tie.min} jeton), diğerleri elendi.</div></div></div>`;
+      <div class="mvp" style="margin-top:10px"><b>${names(a.tie.tied)}</b> ${a.tie.min} jetonda eşit. Yeniden teklif verecekler (başlangıç ${a.tie.min} jeton). Teklifler yükseldikçe tur devam eder; yükselmeyip aynı kalırsa kura çekilir. Diğerleri elendi.</div></div></div>`;
     else if(a.spin)main=`<div class="card pop">${head}${card}<div class="note" style="text-align:center;margin-top:8px">Zarflar hazırlanıyor…</div></div>`;
     else{
       const mb=G.players[me].tokens-(SLOTS-G.players[me].squad.length-1),mn=a.min||1;
       const key=G.idx+':'+a.round;
-      if(sealKey!==key){sealKey=key;sealAmt=Math.min(mb,Math.max(mn,Math.round(a.pl.val/10)))}
+      if(sealKey!==key){sealKey=key;sealAmt=Math.min(mb,mn)}
       sealAmt=Math.max(mn,Math.min(mb,sealAmt|0));
       const sts=G.players.map((p,i)=>a.elig.includes(i)?`<div>${a.sub[i]?'✅':'⏳'} ${esc(p.name)}${i===me?' (sen)':''}</div>`:'').join('');
       let ctrl;
@@ -261,7 +261,7 @@ function viewAuction(){
         <input id="amt" type="text" inputmode="numeric" pattern="[0-9]*" value="${sealAmt}" oninput="sealAmt=parseInt(this.value.replace(/\\D/g,''))||0" style="width:96px;text-align:center;font-size:26px;font-weight:800">
         <button class="btn ghost" style="font-size:22px;width:56px" onclick="sealAmt=Math.min(${mb},sealAmt+1);render()">+</button></div>
         <button class="btn" style="width:100%;margin-top:10px;font-size:17px" onclick="sendAct({type:'sbid',amount:Math.min(${mb},Math.max(${mn},sealAmt|0))})">✉️ Zarfı kapat ve onayla</button>`;
-      main=`<div class="card pop">${head}${card}<div class="bidbox"><div class="note">Teklifler gizli; herkes onaylayınca açılır.${a.round>1?` Eşitlik turu (${a.round}. tur).`:''}</div><div style="margin:6px 0">${sts}</div>${ctrl}</div></div>`;
+      main=`<div class="card pop">${head}${card}<div class="bidbox"><div class="row" style="justify-content:space-between"><div><div class="note">Başlangıç fiyatı</div><div class="bignum">${mn} <span style="font-size:20px">🪙</span></div></div><div style="text-align:right" class="note">${a.round>1?`Eşitlik turu (${a.round}. tur)<br>Teklifini yükseltmezsen ve eşit kalırsan kura`:'Teklifler gizli;<br>herkes onaylayınca açılır'}</div></div><div style="margin:6px 0">${sts}</div>${ctrl}</div></div>`;
     }
   }else if(a.spin){
     main=`<div class="card pop"><div class="note">Açık artırmayı başlatan</div><h2>🎲 ${esc(G.players[a.starter].name)}</h2>${a.opener!==a.starter?`<div class="note">Kadrosu dolu · ilk teklifi <b>${esc(G.players[a.opener].name)}</b> yapacak</div>`:''}<div class="avatar" style="background:${COL[a.pl.pos]};margin-top:8px">${esc(ini(a.pl.name))}</div><div style="margin-top:6px"><b>${esc(a.pl.name)}</b></div></div>`;

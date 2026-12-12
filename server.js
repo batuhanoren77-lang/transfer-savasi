@@ -133,7 +133,7 @@ function nextAuction(r) {
   later(r, 1600, () => { if (S.auc === a) { a.spin = false; armTurn(r); commit(r); } });
 }
 /* ---------- Kapalı zarf açık artırması ---------- */
-const SEALED_MS = 45000, TIE_PAUSE_MS = 5000;
+const SEALED_MS = 45000, TIE_PAUSE_MS = 3500, SEALED_SHOW_MS = 5000;
 function nextSealed(r) {
   const S = r.s, pl = S.queue[S.idx];
   const val = {};
@@ -183,7 +183,9 @@ function revealSealed(r) {
   const cand = el.filter(i => a.bids[i] === max);
   const bids = el.map(i => ({ i, amt: a.bids[i] })).sort((x, y) => y.amt - x.amt);
   // Eşitlik: eşit verenler yeniden teklif verir, daha azını verenler elenir (kimse artıramıyorsa kura)
-  if (cand.length > 1 && cand.some(i => maxBid(r, i) > max)) {
+  // Eşitlikte teklifler yükseldiği sürece tur devam eder; teklif yükselmeyip aynı kalırsa (ya da kimse yükseltemiyorsa) kura
+  const raised = a.round === 1 || max > a.min;
+  if (cand.length > 1 && raised && cand.some(i => maxBid(r, i) > max)) {
     a.history.push({ bids });
     const keep = {}; cand.forEach(i => keep[i] = a.val[i]);
     a.val = keep; a.min = max; a.round++; a.spin = true; a.bids = {};
@@ -193,7 +195,7 @@ function revealSealed(r) {
     later(r, TIE_PAUSE_MS, () => { if (S.auc === a) openSealed(r, a); });
     return;
   }
-  const forced = cand.length > 1;                    // artıramayan eşitlikte kura
+  const forced = cand.length > 1;                    // teklif yükselmeden eşit kaldı: kura
   const wi = pick(cand), price = max, w = S.players[wi];
   w.tokens -= price;
   w.squad.push({ ...a.pl, paid: price });
@@ -202,7 +204,7 @@ function revealSealed(r) {
   S.auc = null; S.idx++;
   commit(r);
   const idx = S.idx;
-  later(r, 8000, () => { if (S.idx === idx && !S.auc && S.phase === 'auction') nextAuction(r); });
+  later(r, SEALED_SHOW_MS, () => { if (S.idx === idx && !S.auc && S.phase === 'auction') nextAuction(r); });
 }
 function armTurn(r) {
   const S = r.s, a = S.auc;
